@@ -116,8 +116,10 @@ Methods: `send(channel, payload)` (object → JSON, string → UTF-8,
 the robot declared that command channel; observers' commands are dropped by
 the robot), `hasCommandChannel(name)` (hide controls that would do nothing),
 `setQos(profile)`, `requestKeyframe()` (rarely needed; the engine does it on
-unrepairable loss), `close()` (releases the driver slot; call it on
-`pagehide`). Properties: `state`, `role`, `channels`, `qos`, `sessionId`,
+unrepairable loss), `close()` (releases the driver slot; call it
+when your UI is done with the session. Leaving the page needs no code: the SDK
+ends the session on `pagehide` and starts a new one, possibly in another role,
+if the pilot comes back). Properties: `state`, `role`, `channels`, `qos`, `sessionId`,
 `robotId`, `pathLabel`, `transport`, `candidates`, `lastStats`,
 `lastFailure`. The no-UI example is
 `sdks/js/core/examples/headless-session.ts`.

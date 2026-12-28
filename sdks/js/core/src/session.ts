@@ -78,6 +78,10 @@ export class SeydSession {
   private peerGone = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
+  /** Between leaving the page and coming back to it (back/forward cache). */
+  private suspended = false;
+  /** The engine was told to disconnect; whatever it still reports is about the old session. */
+  private engineDetached = false;
   private decoderText = new TextDecoder();
 
   constructor(private o: SeydSessionOptions) {
@@ -134,10 +138,44 @@ export class SeydSession {
       if (prev && prev !== this) { console.warn('[seyd] closing previous session to', robotId); prev.close(); }
       liveSessions.set(key, this);
     }
+    this.suspended = false;
+    if (typeof window !== 'undefined') {
+      // The same listener twice is registered once, so a second connect() is fine.
+      window.addEventListener('pagehide', this.onPageHide);
+      window.addEventListener('pageshow', this.onPageShow);
+    }
     this.setState('signaling');
     this.signal.connect();
   }
   private liveKey: string | null = null;
+
+  // A page the pilot navigates away from is not necessarily gone: browsers keep
+  // it frozen for the Back button, sockets and all, and until they notice, the
+  // robot has a driver who is not there and the next pilot is made an observer.
+  // So leaving ends the session. The abort goes out on the signaling socket
+  // here on the main thread because the worker may be frozen before it can say
+  // goodbye itself; the cloud then revokes the session at the robot.
+  private onPageHide = (): void => {
+    if (this.closed || this.suspended) return;
+    this.suspended = true;
+    this.engineDetached = true;
+    this.clearRetry();
+    if (this.sessionId) this.signal.abort(this.sessionId);
+    this.signal.close();
+    this.host.post({ t: 'disconnect' });
+    this.sessionId = null;
+    this.role = null;
+    this.transport = null;
+    this.setState('idle', 'page-hidden');
+  };
+
+  /** Back from the back/forward cache: a new session, in whatever role is free now. */
+  private onPageShow = (): void => {
+    if (this.closed || !this.suspended) return;
+    this.suspended = false;
+    this.setState('signaling', 'page-restored');
+    this.signal.connect();
+  };
 
   private onOffer(offer: Offer): void {
     this.peerGone = false;
@@ -155,6 +193,7 @@ export class SeydSession {
     this.channels = offer.channels ?? [];
     this.transport = null;
     this.clearRetry();
+    this.engineDetached = false;
     this.host.post({ t: 'connect', offer });
   }
 
@@ -182,6 +221,7 @@ export class SeydSession {
   private clearRetry(): void { if (this.retryTimer) clearTimeout(this.retryTimer); this.retryTimer = null; }
 
   private onEngine(ev: EngineEvent): void {
+    if (this.engineDetached && !this.closed) { if (ev.t === 'frame') ev.frame.close(); return; }
     switch (ev.t) {
       case 'state':
         if (ev.state === 'connecting') this.setState('connecting', ev.detail);
@@ -238,6 +278,10 @@ export class SeydSession {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', this.onPageHide);
+      window.removeEventListener('pageshow', this.onPageShow);
+    }
     this.clearRetry();
     if (this.liveKey && liveSessions.get(this.liveKey) === this) liveSessions.delete(this.liveKey);
     if (this.sessionId) this.signal.abort(this.sessionId);

@@ -13,6 +13,7 @@ export type HostCommand =
   | { t: 'send'; channelId: number; payload: Uint8Array }
   | { t: 'set-qos'; profile: string }
   | { t: 'request-keyframe' }
+  | { t: 'disconnect' }
   | { t: 'close' };
 
 export interface Host {
@@ -31,6 +32,7 @@ export class InlineHost implements Host {
       case 'send': this.engine?.send(cmd.channelId, cmd.payload); break;
       case 'set-qos': this.engine?.setQos(cmd.profile); break;
       case 'request-keyframe': this.engine?.requestKeyframe(); break;
+      case 'disconnect': this.engine?.disconnect(); break;
       case 'close': this.engine?.close(); break;
     }
   }

@@ -21,6 +21,7 @@ export class SignalClient {
   private handlers = new Map<string, Set<Handler<unknown>>>();
   private closedByUser = false;
   private backoffMs = 1000;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   subject: string | null = null;
 
   constructor(readonly url: string, private token?: string) {}
@@ -38,6 +39,7 @@ export class SignalClient {
 
   connect(): void {
     this.closedByUser = false;
+    this.clearReconnect();
     const ws = new WebSocket(this.url);
     this.ws = ws;
     ws.onopen = () => {
@@ -64,7 +66,7 @@ export class SignalClient {
       this.ws = null;
       this.emit('close', { code: ev.code, reason: ev.reason });
       if (!this.closedByUser) {
-        setTimeout(() => { if (!this.closedByUser) this.connect(); }, this.backoffMs);
+        this.reconnectTimer = setTimeout(() => this.connect(), this.backoffMs);
         this.backoffMs = Math.min(this.backoffMs * 2, 15000);
       }
     };
@@ -87,8 +89,12 @@ export class SignalClient {
     return this.send({ type: 'report', session_id: sessionId, outcome, ...extra });
   }
 
+  private clearReconnect(): void { if (this.reconnectTimer) clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+
+  /** Close the socket and stop reconnecting. `connect()` opens a new one. */
   close(): void {
     this.closedByUser = true;
+    this.clearReconnect();
     const ws = this.ws;
     this.ws = null;
     if (ws) { try { ws.close(); } catch { /* ignore */ } }

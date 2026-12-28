@@ -16,6 +16,7 @@ self.onmessage = (e: MessageEvent<HostCommand>) => {
     case 'send': engine?.send(cmd.channelId, cmd.payload); break;
     case 'set-qos': engine?.setQos(cmd.profile); break;
     case 'request-keyframe': engine?.requestKeyframe(); break;
+    case 'disconnect': engine?.disconnect(); break;
     case 'close': engine?.close(); break;
   }
 };
