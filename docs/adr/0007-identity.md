@@ -70,6 +70,7 @@ Seyd's Postgres.**
    (`src/accounts/rbac.ts`) is a closed list, not a policy engine.
 4. Pilot session tokens stay ES256, minted with Seyd's own key, published at
    `/.well-known/seyd-session-jwks.json`. They never depend on the provider.
+   How the robot verifies them is ADR 0012.
 5. API keys are Seyd's own `Authenticator`, always enabled regardless of which
    provider is configured — a customer's backend calling the API must not
    depend on our choice of identity provider.

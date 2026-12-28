@@ -56,6 +56,12 @@ pub struct Agent {
     /// sessions altogether.
     #[serde(default = "yes")]
     pub relay: bool,
+    /// Admit pilots that present no session token (ADR 0012). Only for a local
+    /// development cloud, which accepts pilots without one: anyone it lets
+    /// through may then watch or drive this robot.
+    /// `SEYD_ALLOW_ANONYMOUS_PILOTS=1` in the environment does the same.
+    #[serde(default)]
+    pub allow_anonymous_pilots: bool,
     /// One-time enrolment token, redeemed on first start when no credential
     /// exists yet. `SEYD_ENROLMENT_TOKEN` overrides it — prefer the
     /// environment, so a provisioning secret need not be written to disk.

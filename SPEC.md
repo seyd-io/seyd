@@ -199,7 +199,7 @@ A single operator is connected to more than one vehicle at once, switching focus
 - **Signaling server** (`cloud/api`, signal protocol v2 — docs/protocol/signal-v2.md): brokers connection setup without touching media; assigns driver/observer roles; forwards NAT-punch requests; ends sessions whose P2P attempt failed so slots free immediately.
 - **Robot identity:** Ed25519 key pair generated on the robot at first run; challenge-response authentication on every connection. Dev mode enrols unknown robots on first sight (TOFU); production enrolment tokens are planned.
 - **Presence:** robots heartbeat every 5 s; the landing page shows the live fleet.
-- **Auth service** (planned): OIDC login, orgs/RBAC in Postgres, short-lived ES256 session tokens minted by Seyd and verified *by the robot* before any command channel opens.
+- **Auth service** (planned): OIDC login, orgs/RBAC in Postgres, short-lived ES256 session tokens minted by Seyd and verified *by the robot* before any media or command flows (the robot half is built: ADR 0012).
 - **Relay (ADR 0010):** a WebSocket relay on the signal server, attached only after the direct race fails and only for robots that announce `relay`. The session is labelled `relay` end to end; the diagnosis of the direct failure stays on screen. The fast QUIC-forwarding relay tier is still future work.
 
 ---
@@ -239,7 +239,7 @@ Current state, with dev-mode gaps stated plainly:
 - All P2P media and data ride QUIC under TLS 1.3. Certificates are self-signed ECDSA P-256, ≤14-day validity, with the fingerprint pinned through the signaling channel (`serverCertificateHashes`) — no CA, no per-robot DNS.
 - The Seyd cloud never sees media — it brokers connection setup only.
 - Robots hold an Ed25519 identity generated locally at first run; the cloud verifies a challenge signature on every connection and pins the key to the robot id. **Dev mode** currently enrols unknown ids on first sight and accepts token-less pilots as anonymous; the demo robot is deliberately public.
-- Designed and specified, not yet enforced: OIDC operator login, org RBAC, short-lived ES256 session tokens carried in the P2P handshake and verified by the robot before any command channel opens, revocation over signaling. This is the gate before any non-demo robot is exposed.
+- **Admission is the robot's decision (ADR 0012):** it serves only sessions its cloud announced, and only to a pilot whose ES256 session token it has verified itself: signed by its cloud, for this robot, with a scope that caps the role. A session revoked over signaling is closed, or refused if it has not connected yet. `allow_anonymous_pilots` turns the token check off for development clouds.
 
 ---
 

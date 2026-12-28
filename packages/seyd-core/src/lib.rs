@@ -5,7 +5,7 @@
 //! Bottom to top: channel bookkeeping (`channels`), turning encoded frames
 //! into wire chunks with FEC (`packer`), the control-stream vocabulary
 //! (`control`), the session engine that binds those to `seyd-transport`
-//! (`engine`), and the lifecycle that turns a configuration into a running,
+//! (`engine`), who is allowed into a session (`auth`), and the lifecycle that turns a configuration into a running,
 //! announced, self-maintaining robot (`agent`).
 //!
 //! [`agent::Agent`] is the entry point every host uses — `seydd`, `seyd-ffi`
@@ -15,6 +15,7 @@
 //! drifting.
 
 pub mod agent;
+pub mod auth;
 pub mod channels;
 pub mod control;
 pub mod engine;

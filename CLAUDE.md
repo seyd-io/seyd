@@ -35,7 +35,8 @@ the plan; follow it.
   one-second IDR cadence), 0010 (cloud relay as the last resort: taken only
   after the direct race fails, always shown as relayed), 0011 (a publisher
   states its own bitrate ceiling: `max_bitrate_kbps` per video channel lowers
-  the rate controller's range; never raises it). Add one for every
+  the rate controller's range; never raises it), 0012 (the robot decides who
+  gets in: only sessions its cloud announced, with a token it verified itself). Add one for every
   decision of that weight; never change a wire format or public API without one.
 - **SPEC.md** — product specification: vision, use cases, architecture,
   the no-transcoding principle, latency reality, technology choices. Written

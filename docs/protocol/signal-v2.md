@@ -48,8 +48,11 @@ Failure reasons (closed set): `no-candidates`, `all-candidates-timeout`,
 `handshake-timeout`, `relay-unavailable` (the race failed *and* the relay
 could not be attached or dropped).
 
+The robot refuses any session it was not told about in `pilot-connecting` or
+`relay-open`, and verifies the pilot's token itself (ADR 0012).
+
 Tokens: in dev mode a pilot without a token is accepted as `subject:
-"anonymous-<n>"`. The demo robot is public. Production session tokens are
+"anonymous-<n>"`; the robot must then run with `allow_anonymous_pilots`. The demo robot is public. Production session tokens are
 PLAN.md §2.5.
 
 ## Sessions and roles

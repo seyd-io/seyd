@@ -28,6 +28,7 @@ The robot's identity, transport and policy.
 | `host_override` | string | no | empty | Skip discovery and advertise this host only (LAN testing). |
 | `recovery_ladder` | boolean | no | `true` | Ask for the cheapest useful recovery point (LTR → intra-refresh → IDR) rather than always demanding a keyframe. Set false for a publisher that mishandles any `kind` but `idr`. |
 | `relay` | boolean | no | `true` | Serve a session through the cloud relay when the pilot could not connect directly (ADR 0010). The pilot only asks after its direct attempts fail, and its HUD says so; set false to refuse relayed sessions altogether. |
+| `allow_anonymous_pilots` | boolean | no | `0`/`false` | Admit pilots that present no session token (ADR 0012). Only for a local development cloud, which accepts pilots without one: anyone it lets through may then watch or drive this robot. `SEYD_ALLOW_ANONYMOUS_PILOTS=1` in the environment does the same. |
 | `enrolment_token` | string | no | empty | One-time enrolment token, redeemed on first start when no credential exists yet. `SEYD_ENROLMENT_TOKEN` overrides it — prefer the environment, so a provisioning secret need not be written to disk. |
 
 ## `[[channel]]`

@@ -21,3 +21,13 @@ bytes = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
+# Verifying pilot session tokens (ADR 0012): one GET for the cloud's public
+# key, one ES256 check. ring is already linked in through rustls.
+base64 = "0.22"
+ring = "0.17"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+
+[dev-dependencies]
+# The admission tests speak the relay's WebSocket to a real session.
+tokio-tungstenite = "0.26"
+futures-util = "0.3"

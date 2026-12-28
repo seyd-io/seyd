@@ -113,9 +113,14 @@ A pilot does not carry a person's credentials into a session. It carries a
 session token (a session pass): an ES256 JWT minted by the cloud with Seyd's
 own key, naming one robot, one scope and one subject, valid for at most 300
 seconds. The robot verifies it against the cloud's published key at
-`/.well-known/seyd-session-jwks.json`, so a forged token is refused before
-any command is delivered, and the token's short life means it is useless
-afterwards.
+`/.well-known/seyd-session-jwks.json`, so a forged token, or one for another
+robot, is refused before any video or command flows. An `observe` token never
+drives, whatever role the session was offered.
+
+The signal server enforces the 300 seconds when the pilot signs in. The robot
+accepts the same token for up to an hour longer, so a driver whose link drops
+mid-session can reconnect. The robot also refuses any session the cloud did
+not announce to it.
 
 Mint one with `POST /api/v1/session-tokens`, with `robot_id`, an optional
 `scope` (`observe` or `drive`, the default) and an optional `ttl_sec` (capped

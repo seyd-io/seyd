@@ -79,6 +79,8 @@ Without Docker, `cloud/api` also runs standalone with no database at all:
 accounts live in memory and vanish on restart, which is enough for the smoke
 harness. `SEYD_DEV_OPEN_ENROLMENT=1` then trusts an unknown robot on first
 connection and `SEYD_DEV_ALLOW_ANONYMOUS=1` accepts pilots without a token.
+The robot checks tokens too, so start it with `SEYD_ALLOW_ANONYMOUS_PILOTS=1`
+(or `allow_anonymous_pilots = true` under `[agent]`) against such a cloud.
 Both are development switches; never set them on a cloud that has a second
 customer.
 :::
