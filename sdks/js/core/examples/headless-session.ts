@@ -49,5 +49,6 @@ function steer(steering: number, throttle: number): void {
 await session.connect('my-robot');
 steer(0, 0);
 
-// Tear down: closes the transport and the worker; no event fires afterwards.
-window.addEventListener('pagehide', () => session.close());
+// Leaving the page ends the session by itself. Call this when your own UI is
+// done with it: closes the transport and the worker; no event fires afterwards.
+export const stop = (): void => session.close();

@@ -38,8 +38,8 @@ Properties you can read at any time: `state`, `role` (`driver` or `observer`), `
 
 | State | Meaning | `detail` |
 |---|---|---|
-| `idle` | Created, `connect()` not yet called. | |
-| `signaling` | Connecting to the signal server. | `reconnecting` when the WebSocket dropped and is being reopened. |
+| `idle` | Created, `connect()` not yet called; or the pilot has left the page. | `page-hidden` in the second case. |
+| `signaling` | Connecting to the signal server. | `reconnecting` when the WebSocket dropped and is being reopened; `page-restored` when the pilot came back to the page. |
 | `waiting-robot` | Authenticated; the cloud is asked for an offer for the robot. | `retrying` when this is a retry after a failure. |
 | `connecting` | The offer arrived; the candidates are being raced. | `trying N path(s)`, or `relay` when the race failed and the relay is being attached. |
 | `connected` | A transport is up and the robot's control stream answered. | |
@@ -47,6 +47,8 @@ Properties you can read at any time: `state`, `role` (`driver` or `observer`), `
 | `closed` | `close()` was called. Final. | |
 
 A signaling reconnect while the session is `connecting` or `connected` does not ask for a second offer: the QUIC session survives signaling drops. A duplicate offer while racing is aborted, so `sessionId` and `role` cannot be replaced mid-session.
+
+Leaving the page ends the session (`pagehide`), so the robot's driver slot is free at once even when the browser keeps the page frozen for the Back button. Coming back starts a new session by itself, in whatever role is free by then: the robot may have a new driver. Switching tabs is not leaving; the session stays up.
 
 ## Events
 
@@ -121,7 +123,7 @@ Walking through it:
 5. **`link`** and **`stats`** feed your own indicator and HUD. `s.transport` on stats says `'relay'` for a relayed session, which the demo HUD prints in amber.
 6. **`steer()`** checks `hasCommandChannel('drive')` before sending, because only a channel the robot declared can be written.
 7. **`connect()`** returns once signaling has started; the events carry the rest.
-8. **`pagehide`** closes the session, so the robot's driver slot is released when the tab goes.
+8. **Leaving the page** needs no code: the SDK ends the session on `pagehide`, so the robot's driver slot is released, and starts a new one if the pilot comes back. Call `close()` when your own UI is done with the session while the page stays.
 
 ## Reference
 

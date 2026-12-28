@@ -204,6 +204,13 @@ export class Engine {
     this.videoChannel = null;
   }
 
+  /** Drop the live session or the race, silently. Unlike `close()`, a later `connect()` works. */
+  disconnect(): void {
+    this.raceGen++;
+    this.control?.send({ type: 'bye' });
+    this.teardownTransport();
+  }
+
   close(): void {
     this.closed = true;
     this.control?.send({ type: 'bye' });
