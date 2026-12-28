@@ -380,6 +380,9 @@ pub unsafe extern "C" fn seyd_agent_create(
             // Not in the C config struct either (ABI). The relay is a last
             // resort the pilot chooses and shows; serving it costs nothing.
             relay: defaults.relay,
+            // Off, and for the same reason not in the struct; a development
+            // setup sets SEYD_ALLOW_ANONYMOUS_PILOTS=1 instead.
+            allow_anonymous_pilots: defaults.allow_anonymous_pilots,
         };
 
         let runtime = match tokio::runtime::Builder::new_multi_thread()

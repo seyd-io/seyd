@@ -189,6 +189,15 @@ export class Engine {
     this.sink({ t: 'p2p-failed', failure: { reason: wasRelay ? 'relay-unavailable' : 'handshake-timeout', natReport: this.offer?.nat_report ?? null, candidates: this.offer?.candidates ?? [], detail: `session dropped: ${detail}` } });
   }
 
+  /** The robot itself refused us: say so, rather than blame the network when it hangs up. */
+  private onDenied(reason: string): void {
+    this.sink({ t: 'error', message: `agent denied session: ${reason}`, fatal: true });
+    if (!reason.startsWith('token-') && reason !== 'unknown-session') return;
+    this.teardownTransport();
+    this.sink({ t: 'state', state: 'p2p-failed', detail: reason });
+    this.sink({ t: 'p2p-failed', failure: { reason: 'token-rejected', natReport: this.offer?.nat_report ?? null, candidates: this.offer?.candidates ?? [], detail: reason } });
+  }
+
   private teardownTransport(): void {
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
@@ -233,7 +242,7 @@ export class Engine {
         break;
       }
       case 'denied':
-        this.sink({ t: 'error', message: `agent denied session: ${m.reason}`, fatal: true });
+        this.onDenied(String(m.reason));
         break;
       case 'pong':
         this.clock.onPong(Number(m.t1), Number(m.t2));

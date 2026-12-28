@@ -13,6 +13,7 @@
 //! where commands go, how the publisher is told to reconfigure) stays in the
 //! host; anything that must be identical everywhere lives here.
 
+use crate::auth::TokenVerifier;
 use crate::channels::ChannelSpec;
 use crate::engine::{Engine, EngineConfig, Event, Role, VideoFrame};
 use seyd_signal_client::messages::{Announce, Candidate, ChannelInfo};
@@ -49,6 +50,11 @@ pub struct AgentConfig {
     /// chooses after its candidate race fails; this only says whether the
     /// robot will serve it. Off means such pilots get a diagnosis instead.
     pub relay: bool,
+    /// Admit pilots that present no session token (ADR 0012). For a local
+    /// development cloud, which accepts pilots without one; never for a robot
+    /// that moves or a camera that matters. `SEYD_ALLOW_ANONYMOUS_PILOTS=1`
+    /// in the environment does the same for any host.
+    pub allow_anonymous_pilots: bool,
 }
 
 impl Default for AgentConfig {
@@ -67,6 +73,7 @@ impl Default for AgentConfig {
             channels: Vec::new(),
             agent_version: concat!("seyd-core/", env!("CARGO_PKG_VERSION")).into(),
             relay: true,
+            allow_anonymous_pilots: false,
         }
     }
 }
@@ -137,6 +144,19 @@ impl Agent {
         let profile = seyd_qos::get(&cfg.qos_profile)
             .ok_or_else(|| anyhow::anyhow!("unknown qos_profile {:?}", cfg.qos_profile))?;
         let specs = cfg.channels.clone();
+        // The variable reaches the C and Python hosts too, whose config struct
+        // is frozen by the ABI.
+        let anonymous = cfg.allow_anonymous_pilots
+            || std::env::var("SEYD_ALLOW_ANONYMOUS_PILOTS").is_ok_and(|v| v == "1");
+        let auth = if anonymous {
+            tracing::warn!("pilots are admitted without a session token (allow_anonymous_pilots) — development only");
+            None
+        } else {
+            let auth = TokenVerifier::new(&cfg.robot_id, &cfg.signal_url)?;
+            let warm = auth.clone();
+            tokio::spawn(async move { warm.prefetch().await });
+            Some(auth)
+        };
 
         // ── sockets, discovery, certificate, transport ───────────────────
         let socks = seyd_nat::bind_sockets(cfg.quic_port, cfg.ipv6)?;
@@ -162,6 +182,7 @@ impl Agent {
             profile,
             max_sessions: cfg.max_sessions as usize,
             chunk_len: seyd_wire::v2::DEFAULT_CHUNK_LEN,
+            auth,
         });
         tokio::spawn(engine.clone().accept_loop(endpoint.clone()));
 

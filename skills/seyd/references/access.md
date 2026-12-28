@@ -5,7 +5,7 @@ Three identity planes; only one touches an identity provider.
 | Plane | Who | Mechanism |
 |---|---|---|
 | Robot identity | The robot | An Ed25519 key generated on the robot, registered once by enrolment, proven by challenge-response on every connection |
-| Session authorization | A pilot in one session | An ES256 JWT minted by the cloud with Seyd's own key, naming one robot, one scope, one subject; valid at most 300 s; verified by the robot against `/.well-known/seyd-session-jwks.json` |
+| Session authorization | A pilot in one session | An ES256 JWT minted by the cloud with Seyd's own key, naming one robot, one scope, one subject; valid at most 300 s; verified by the robot against `/.well-known/seyd-session-jwks.json`, which also refuses any session the cloud did not announce |
 | Human identity | A person in the console | OIDC sign-in through the configured provider (self-hosted Logto by default), behind one seam in the cloud |
 
 Robots and sessions never depend on the provider: a fleet keeps working
@@ -65,8 +65,14 @@ models to choose between in the plan:
 
 The pilot puts the token in `<seyd-video token>` or
 `SeydSessionOptions.token`; it is presented to the signal server and again
-in the first message to the robot, which verifies the signature and the
-`aud` (the robot id). A robot with no public grant offers a session only to
+in the first message to the robot, which verifies the signature, the
+`aud` (the robot id) and the scope: an `observe` token never drives. The robot
+accepts a token for up to an hour past its expiry so a dropped link can
+reconnect. A refusal reaches the page as failure reason `token-rejected`; mint
+a new token rather than retrying with the old one. Against a development cloud
+that accepts pilots without tokens, set `allow_anonymous_pilots = true` in
+`seydd.toml` or `SEYD_ALLOW_ANONYMOUS_PILOTS=1` in the robot's environment;
+never in production. A robot with no public grant offers a session only to
 a pilot with a valid token.
 
 ## The audit log

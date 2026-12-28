@@ -10,7 +10,7 @@
 #   ./py-robot.sh                                    # robot id seyd-py, synthetic source
 #   VIDEO_DEVICE=0 ./py-robot.sh                     # the Mac webcam instead
 #   DARC_QOS_PROFILE=latency ROBOT_ID=my-py ./py-robot.sh
-#   SIGNAL_URL=ws://localhost:8080/ws ./py-robot.sh  # against a local cloud
+#   SEYD_ALLOW_ANONYMOUS_PILOTS=1 SIGNAL_URL=ws://localhost:8080/ws ./py-robot.sh  # against a local cloud
 #   ENROL_TOKEN=seyd_enr_… ./py-robot.sh             # first run on a cloud with real accounts
 #
 # ENROL_TOKEN redeems a one-time enrolment token from the console into the

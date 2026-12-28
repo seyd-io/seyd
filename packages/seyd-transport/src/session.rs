@@ -5,7 +5,7 @@ use bytes::{Buf, Bytes, BytesMut};
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Instant;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
 pub type ControlReader = BufReader<Box<dyn tokio::io::AsyncRead + Send + Unpin>>;
@@ -281,13 +281,19 @@ impl Session {
     }
 }
 
-/// NDJSON helpers on the control stream halves.
+/// Longest control line accepted. Real ones are under a kilobyte; a peer that
+/// never sends a newline must not grow the robot's memory.
+const MAX_LINE: u64 = 64 * 1024;
+
+/// NDJSON helpers on the control stream halves. `None` ends the stream: closed,
+/// broken, or a line longer than [`MAX_LINE`].
 pub async fn read_line(reader: &mut ControlReader) -> Option<String> {
     let mut line = String::new();
     loop {
         line.clear();
-        match reader.read_line(&mut line).await {
+        match (&mut *reader).take(MAX_LINE).read_line(&mut line).await {
             Ok(0) | Err(_) => return None,
+            Ok(n) if n as u64 == MAX_LINE && !line.ends_with('\n') => return None,
             Ok(_) => {
                 let t = line.trim_end_matches(['\n', '\r']);
                 if !t.is_empty() {
@@ -340,6 +346,15 @@ pub(crate) fn varint(v: u64) -> Bytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_endless_line_ends_the_stream() {
+        let mut data = b"{\"ok\":1}\n".to_vec();
+        data.extend(vec![b'x'; 2 * MAX_LINE as usize]);
+        let mut r: ControlReader = BufReader::new(Box::new(std::io::Cursor::new(data)));
+        assert_eq!(read_line(&mut r).await.as_deref(), Some("{\"ok\":1}"));
+        assert_eq!(read_line(&mut r).await, None);
+    }
 
     #[test]
     fn varint_roundtrip() {
