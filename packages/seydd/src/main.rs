@@ -161,6 +161,7 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
         channels: specs.clone(),
         agent_version: format!("seydd/{}", env!("CARGO_PKG_VERSION")),
         relay: cfg.agent.relay,
+        allow_anonymous_pilots: cfg.agent.allow_anonymous_pilots,
     })
     .await?;
 

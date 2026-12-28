@@ -26,7 +26,8 @@ than the target's uplink.
 
 ## What the design already assumes
 
-Seyd's threat model is in `docs/adr/0007-identity.md` and the *Enrolment and
+Seyd's threat model is in `docs/adr/0007-identity.md`,
+`docs/adr/0012-robot-side-admission.md` and the *Enrolment and
 access* page of the developer documentation: robots prove an Ed25519 key by
 challenge-response, pilots present a short-lived ES256 session token the
 robot verifies against the cloud's published key, every session is QUIC with

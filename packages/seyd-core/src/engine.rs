@@ -5,6 +5,7 @@
 //! nothing vendor related; the host (seydd, or an SDK wrapper) feeds frames
 //! and messages in and consumes `Event`s out.
 
+use crate::auth::TokenVerifier;
 use crate::channels::{ChannelKind, ChannelSpec};
 use crate::control::{encode_line, FromPilot, ToPilot};
 use crate::packer::{self, FrameParams};
@@ -88,6 +89,9 @@ pub struct EngineConfig {
     /// publisher that mishandles anything but `idr`.
     pub recovery_ladder: bool,
     pub chunk_len: u16,
+    /// Verifies the session token in every pilot's `hello` (ADR 0012). `None`
+    /// admits any pilot the cloud announced, token or not: development only.
+    pub auth: Option<Arc<TokenVerifier>>,
 }
 
 #[derive(Default, Debug)]
@@ -165,10 +169,23 @@ struct AbrState {
     last_keyframe_sent: Option<Instant>,
 }
 
+#[derive(Clone, Copy)]
 struct Pending {
     role: Role,
     since: Instant,
 }
+
+/// How long an announced session may take to reach us. Longer than the pilot's
+/// whole candidate race (10 s); a relayed attempt is announced again.
+const PENDING_TTL: Duration = Duration::from_secs(30);
+
+/// How long a `hello` waits for its announcement. The cloud tells the robot
+/// and the pilot at the same moment over different sockets, and a pilot on the
+/// same LAN can be quicker than the robot's own signaling link.
+const ANNOUNCE_WAIT: Duration = Duration::from_secs(3);
+
+/// How long a connected peer may take to say `hello`.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Which simulcast layer a video channel is relaying (ADR 0008).
 struct ChannelLayers {
@@ -394,7 +411,10 @@ struct Inner {
     cfg: EngineConfig,
     profile: RwLock<&'static Profile>,
     sessions: Mutex<HashMap<u64, Arc<SessionState>>>,
+    /// Sessions the cloud announced that have not connected yet. This is what
+    /// admits a pilot: a session not in here is refused (ADR 0012).
     pending: Mutex<HashMap<String, Pending>>,
+    pending_notify: Notify,
     frame_ids: HashMap<u8, AtomicU16>,
     seqs: HashMap<u8, AtomicU16>,
     counters: Counters,
@@ -496,6 +516,7 @@ impl Engine {
             cfg,
             sessions: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
+            pending_notify: Notify::new(),
             frame_ids,
             seqs,
             counters: Counters::default(),
@@ -565,10 +586,10 @@ impl Engine {
     }
 
     /// The cloud told us a pilot is coming (`pilot-connecting`). Remembered
-    /// for 30 s so its `hello` can be matched to a role.
+    /// for 30 s: only an announced session is admitted, at most in this role.
     pub fn expect_pilot(&self, signal_id: &str, role: Role) {
         let mut p = self.inner.pending.lock().unwrap();
-        p.retain(|_, v| v.since.elapsed() < Duration::from_secs(30));
+        p.retain(|_, v| v.since.elapsed() < PENDING_TTL);
         p.insert(
             signal_id.to_string(),
             Pending {
@@ -576,10 +597,64 @@ impl Engine {
                 since: Instant::now(),
             },
         );
+        drop(p);
+        self.inner.pending_notify.notify_waiters();
     }
 
-    /// The cloud revoked a session (pilot left / abort / revoke).
+    /// Wait (briefly) for the cloud's announcement of `signal_id`. `None` means
+    /// the cloud never announced it, and the session must be refused.
+    async fn announced(&self, signal_id: &str) -> Option<Pending> {
+        let deadline = tokio::time::Instant::now() + ANNOUNCE_WAIT;
+        loop {
+            // Registered before looking, so an announcement in between counts.
+            let notified = self.inner.pending_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let found = self.inner.pending.lock().unwrap().get(signal_id).copied();
+            if let Some(p) = found.filter(|p| p.since.elapsed() < PENDING_TTL) {
+                return Some(p);
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return None;
+            }
+        }
+    }
+
+    /// Decide who a pilot is allowed to be: announced by the cloud, holding a
+    /// token for this robot, and never more than either of them grants.
+    async fn authorize(&self, signal_id: &str, token: Option<&str>) -> Result<Role, &'static str> {
+        let announced = self.announced(signal_id).await.ok_or("unknown-session")?;
+        let Some(auth) = &self.inner.cfg.auth else {
+            return Ok(announced.role);
+        };
+        let entitled = auth.verify(token).await.map_err(|e| e.as_str())?;
+        Ok(match (announced.role, entitled) {
+            (Role::Driver, Role::Driver) => Role::Driver,
+            _ => Role::Observer,
+        })
+    }
+
+    /// Turn an authorized pilot into a live session, using up its announcement.
+    /// One step under one lock, so a session revoked while its token was being
+    /// checked is not started, and two pilots cannot take one free place.
+    fn admit(&self, tid: u64, state: Arc<SessionState>) -> Result<(), &'static str> {
+        let mut pending = self.inner.pending.lock().unwrap();
+        let mut sessions = self.inner.sessions.lock().unwrap();
+        if !pending.contains_key(&state.signal_id) {
+            return Err("unknown-session");
+        }
+        if sessions.len() >= self.inner.cfg.max_sessions {
+            return Err("robot-busy");
+        }
+        pending.remove(&state.signal_id);
+        sessions.insert(tid, state);
+        Ok(())
+    }
+
+    /// The cloud revoked a session (pilot left / abort / revoke). One that has
+    /// not connected yet loses its admission.
     pub fn revoke(&self, signal_id: &str, reason: &str) {
+        self.inner.pending.lock().unwrap().remove(signal_id);
         let victim = self
             .inner
             .sessions
@@ -908,17 +983,22 @@ impl Engine {
             return;
         };
         // The pilot speaks first.
-        let Some(first) = seyd_transport::control::read_line(&mut reader).await else {
-            transport.close(1, "control stream closed");
+        let Ok(Some(first)) = tokio::time::timeout(
+            HELLO_TIMEOUT,
+            seyd_transport::control::read_line(&mut reader),
+        )
+        .await
+        else {
+            transport.close(1, "no hello");
             return;
         };
-        let (signal_id, _client) = match serde_json::from_str::<FromPilot>(&first) {
+        let (signal_id, token) = match serde_json::from_str::<FromPilot>(&first) {
             Ok(FromPilot::Hello {
                 proto: 2,
                 session_id,
-                client,
+                token,
                 ..
-            }) => (session_id, client),
+            }) => (session_id, token),
             Ok(FromPilot::Hello { proto, .. }) => {
                 let _ = seyd_transport::control::write_line(
                     &mut writer,
@@ -935,25 +1015,10 @@ impl Engine {
                 return;
             }
         };
-        let role = self
-            .inner
-            .pending
-            .lock()
-            .unwrap()
-            .remove(&signal_id)
-            .map(|p| p.role)
-            .unwrap_or(Role::Observer);
-        if self.session_count() >= self.inner.cfg.max_sessions {
-            let _ = seyd_transport::control::write_line(
-                &mut writer,
-                &encode_line(&ToPilot::Denied {
-                    reason: "robot-busy",
-                }),
-            )
-            .await;
-            transport.close(1, "robot-busy");
-            return;
-        }
+        let role = match self.authorize(&signal_id, token.as_deref()).await {
+            Ok(role) => role,
+            Err(reason) => return refuse(&transport, &mut writer, &remote, reason).await,
+        };
 
         let (lines_tx, mut lines_rx) = mpsc::unbounded_channel::<String>();
         let state = Arc::new(SessionState {
@@ -967,11 +1032,9 @@ impl Engine {
             last_keyframe: Mutex::new(None),
             backlog_since: Mutex::new(None),
         });
-        self.inner
-            .sessions
-            .lock()
-            .unwrap()
-            .insert(tid, state.clone());
+        if let Err(reason) = self.admit(tid, state.clone()) {
+            return refuse(&transport, &mut writer, &remote, reason).await;
+        }
         // What the pilot is told it is on. A relayed session is never
         // dressed up as a direct one: the label reaches the HUD (ADR 0010).
         let path_label = match transport.kind() {
@@ -1107,6 +1170,13 @@ impl Engine {
                         }
                         Ok(FromPilot::SetQos { profile }) => {
                             match seyd_qos::get(&profile) {
+                                // The profile is the robot's, shared by every session, so
+                                // only the driver may move it. An observer is told what is
+                                // in force instead of being left waiting.
+                                Some(_) if role != Role::Driver => {
+                                    let p = self.profile();
+                                    let _ = state.lines.send(encode_line(&ToPilot::QosAck { profile: p.name, qos: p.pilot_config(), publisher: "unavailable" }));
+                                }
                                 Some(p) => {
                                     self.set_profile(p, "pilot-request");
                                     let _ = state.lines.send(encode_line(&ToPilot::QosAck { profile: p.name, qos: p.pilot_config(), publisher: "requested" }));
@@ -1427,6 +1497,21 @@ impl Engine {
     }
 }
 
+/// Tell a pilot why it is not getting in, then hang up.
+async fn refuse(
+    transport: &Session,
+    writer: &mut seyd_transport::ControlWriter,
+    remote: &str,
+    reason: &'static str,
+) {
+    tracing::warn!(%remote, reason, "session refused");
+    let line = encode_line(&ToPilot::Denied { reason });
+    let _ = seyd_transport::control::write_line(writer, &line).await;
+    // Closing discards what is still queued, and the pilot needs the reason.
+    let _ = tokio::time::timeout(Duration::from_millis(250), transport.closed()).await;
+    transport.close(1, reason);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1650,5 +1735,241 @@ mod recovery_tests {
         // No deadline armed means an IDR was asked for: wait for it.
         q.resume_at = None;
         assert!(!q.resume_due());
+    }
+}
+
+/// Whole sessions against the real engine, carried by the relay backend so no
+/// QUIC client is needed: the test plays the cloud's relay and the pilot.
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use crate::auth::testing::{now, Mint};
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::{json, Value};
+    use tokio_tungstenite::tungstenite::Message;
+
+    type Ws = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+    fn engine(auth: Option<Arc<TokenVerifier>>, max: usize) -> (Engine, mpsc::Receiver<Event>) {
+        let ch = |id, kind, name: &str| ChannelSpec {
+            id,
+            kind,
+            name: name.into(),
+            codec: "json".into(),
+            fps: 30,
+            layers: vec![],
+            max_bitrate_kbps: 0,
+        };
+        Engine::new(EngineConfig {
+            channels: vec![
+                ch(1, ChannelKind::Video, "cam"),
+                ch(2, ChannelKind::Command, "drive"),
+            ],
+            profile: &seyd_qos::BALANCED,
+            max_sessions: max,
+            recovery_ladder: true,
+            chunk_len: 1000,
+            auth,
+        })
+    }
+
+    /// Connect a pilot and return its socket once `hello` is sent.
+    async fn pilot(e: &Engine, tid: u64, session: &str, token: Option<&str>) -> Ws {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/relay", l.local_addr().unwrap());
+        let e = e.clone();
+        tokio::spawn(async move {
+            e.serve(Session::relay(tid, &url, "s", "t", 1 << 18).await.unwrap());
+        });
+        let mut ws = tokio_tungstenite::accept_async(l.accept().await.unwrap().0)
+            .await
+            .unwrap();
+        ws.next().await.unwrap().unwrap(); // relay-attach
+        ws.send(Message::Text(r#"{"type":"relay-attached"}"#.into()))
+            .await
+            .unwrap();
+        let hello =
+            json!({"type":"hello","proto":2,"session_id":session,"client":{},"token":token});
+        say(&mut ws, hello).await;
+        ws
+    }
+
+    async fn say(ws: &mut Ws, v: Value) {
+        let mut b = vec![2u8];
+        b.extend(v.to_string().as_bytes());
+        b.push(b'\n');
+        ws.send(Message::Binary(b.into())).await.unwrap();
+    }
+
+    /// The next control line of one of `types`, and whether media came first.
+    async fn hear(ws: &mut Ws, types: &[&str]) -> (Value, bool) {
+        let mut media = false;
+        let mut buf = Vec::new();
+        let read = async {
+            while let Some(Ok(m)) = ws.next().await {
+                let Message::Binary(b) = m else { continue };
+                if b[0] == 1 {
+                    media = true;
+                    continue;
+                }
+                buf.extend_from_slice(&b[1..]);
+                while let Some(i) = buf.iter().position(|&c| c == b'\n') {
+                    let line: Vec<u8> = buf.drain(..=i).collect();
+                    let v: Value = serde_json::from_slice(&line).unwrap_or_default();
+                    if types.iter().any(|t| v["type"] == *t) {
+                        return v;
+                    }
+                }
+            }
+            panic!("socket closed while waiting for {types:?}");
+        };
+        let v = tokio::time::timeout(Duration::from_secs(8), read)
+            .await
+            .expect("no answer");
+        (v, media)
+    }
+
+    /// `role` on welcome, `reason` on denial.
+    async fn outcome(ws: &mut Ws) -> String {
+        let (v, media) = hear(ws, &["welcome", "denied"]).await;
+        assert!(!media, "media before the session was admitted");
+        let k = if v["type"] == "welcome" {
+            "role"
+        } else {
+            "reason"
+        };
+        v[k].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_session_the_cloud_never_announced_is_refused() {
+        let m = Mint::new("k");
+        let (e, _rx) = engine(Some(m.verifier("r1")), 4);
+        e.expect_pilot("someone-else", Role::Driver);
+        let t = m.token("r1", "drive", now() + 300);
+        let mut ws = pilot(&e, 1, "guess", Some(&t)).await;
+        for i in 0..5 {
+            e.push_video(
+                1,
+                VideoFrame {
+                    data: Bytes::from_static(b"private"),
+                    keyframe: true,
+                    capture_ts_us: i,
+                },
+            );
+        }
+        assert_eq!(outcome(&mut ws).await, "unknown-session");
+        assert_eq!(e.session_count(), 0);
+        // Also with tokens switched off: development mode is not an open port.
+        let (e, _rx) = engine(None, 4);
+        let mut ws = pilot(&e, 1, "guess", None).await;
+        assert_eq!(outcome(&mut ws).await, "unknown-session");
+    }
+
+    #[tokio::test]
+    async fn an_announced_session_still_needs_a_token_for_this_robot() {
+        let m = Mint::new("k");
+        let (e, _rx) = engine(Some(m.verifier("r1")), 4);
+        let other = m.token("r2", "drive", now() + 300);
+        for (i, (token, want)) in [
+            (None, "token-required"),
+            (Some("garbage"), "token-rejected"),
+            (Some(other.as_str()), "token-rejected"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            e.expect_pilot("s", Role::Driver);
+            let mut ws = pilot(&e, i as u64, "s", token).await;
+            assert_eq!(outcome(&mut ws).await, want);
+        }
+        assert_eq!(e.session_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_lesser_of_announcement_and_token_decides_the_role() {
+        let m = Mint::new("k");
+        let (e, _rx) = engine(Some(m.verifier("r1")), 8);
+        let mut keep = Vec::new();
+        for (i, (announced, scope, want)) in [
+            (Role::Driver, "drive", "driver"),
+            (Role::Driver, "observe", "observer"),
+            (Role::Observer, "drive", "observer"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sid = format!("s{i}");
+            e.expect_pilot(&sid, announced);
+            let t = m.token("r1", scope, now() + 300);
+            let mut ws = pilot(&e, i as u64, &sid, Some(&t)).await;
+            assert_eq!(outcome(&mut ws).await, want);
+            keep.push(ws);
+        }
+        assert_eq!(e.session_count(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_pilot_faster_than_its_announcement_is_waited_for() {
+        let (e, _rx) = engine(None, 4);
+        let mut ws = pilot(&e, 1, "s", None).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(e.session_count(), 0);
+        e.expect_pilot("s", Role::Driver);
+        assert_eq!(outcome(&mut ws).await, "driver");
+    }
+
+    #[tokio::test]
+    async fn an_announcement_admits_once_and_not_after_revocation() {
+        let (e, _rx) = engine(None, 4);
+        e.expect_pilot("s", Role::Driver);
+        let mut first = pilot(&e, 1, "s", None).await;
+        assert_eq!(outcome(&mut first).await, "driver");
+        let mut replay = pilot(&e, 2, "s", None).await;
+        assert_eq!(outcome(&mut replay).await, "unknown-session");
+
+        e.expect_pilot("gone", Role::Driver);
+        e.revoke("gone", "pilot-abort");
+        let mut late = pilot(&e, 3, "gone", None).await;
+        assert_eq!(outcome(&mut late).await, "unknown-session");
+    }
+
+    #[tokio::test]
+    async fn refused_pilots_do_not_take_the_drivers_place() {
+        let (e, _rx) = engine(None, 1);
+        let mut strangers = Vec::new();
+        for i in 0..4 {
+            strangers.push(pilot(&e, 10 + i, "guess", None).await);
+        }
+        e.expect_pilot("s", Role::Driver);
+        let mut ws = pilot(&e, 1, "s", None).await;
+        assert_eq!(outcome(&mut ws).await, "driver");
+        e.expect_pilot("s2", Role::Observer);
+        let mut full = pilot(&e, 2, "s2", None).await;
+        assert_eq!(outcome(&mut full).await, "robot-busy");
+    }
+
+    #[tokio::test]
+    async fn only_the_driver_changes_the_robots_profile() {
+        let (e, _rx) = engine(None, 4);
+        let ask = json!({"type":"set-qos","profile":"latency"});
+        e.expect_pilot("o", Role::Observer);
+        let mut obs = pilot(&e, 1, "o", None).await;
+        assert_eq!(outcome(&mut obs).await, "observer");
+        say(&mut obs, ask.clone()).await;
+        let (ack, _) = hear(&mut obs, &["qos-ack"]).await;
+        assert_eq!(
+            (&ack["profile"], &ack["publisher"]),
+            (&json!("balanced"), &json!("unavailable"))
+        );
+        assert_eq!(e.profile().name, "balanced");
+
+        e.expect_pilot("d", Role::Driver);
+        let mut drv = pilot(&e, 2, "d", None).await;
+        assert_eq!(outcome(&mut drv).await, "driver");
+        say(&mut drv, ask).await;
+        let (ack, _) = hear(&mut drv, &["qos-ack"]).await;
+        assert_eq!(ack["profile"], "latency");
+        assert_eq!(e.profile().name, "latency");
     }
 }

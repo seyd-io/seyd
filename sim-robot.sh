@@ -8,7 +8,7 @@
 #
 #   ./sim-robot.sh                                   # robot id seyd-sim, webcam
 #   VIDEO_DEVICE=lavfi ./sim-robot.sh                # synthetic motion source instead of the webcam
-#   SIGNAL_URL=ws://localhost:8080/ws ./sim-robot.sh
+#   SEYD_ALLOW_ANONYMOUS_PILOTS=1 SIGNAL_URL=ws://localhost:8080/ws ./sim-robot.sh
 #   DARC_QOS_PROFILE=latency ROBOT_ID=my-robot ./sim-robot.sh
 #
 # The config is a temp file, so there is nothing to point `seydd enrol` at.
