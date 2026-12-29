@@ -8,597 +8,306 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
-  <title>Seyd — teleoperation infrastructure for robots and autonomous vehicles</title>
-  <meta name="description" content="Seyd is teleoperation infrastructure for robots and autonomous vehicles: latency, packet loss, reachability behind NAT, security, adaptive links and a picture you can drive by, built once and dropped into your robot and your UI. Direct over the public internet, no server in the media path. Open-source SDKs, a signalling cloud in the EU, and a live camera you can drive now." />
+  <title>Seyd: take your robot's network online</title>
+  <meta name="description" content="Seyd publishes the cameras, data and controls inside your robot over the public internet. Run one program next to your system, list what to share, and connect point to point." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2714%27 fill=%27%2312a37a%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%275%27 fill=%27white%27/%3E%3C/svg%3E">
-  <style>
-    /* Page layout only; tokens, type and components come from @seyd/theme (docs/design.md).
-       The page is one long column of sections separated by 1px rules; the hero carries the
-       live robot list because the demo is the proof. */
-    html { scroll-behavior: smooth; scroll-padding-top: 64px; }
-    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-    body { font-size: 15px; }
-    .wrap { width: min(1180px, 100% - 64px); margin: 0 auto; }
-    @media (max-width: 820px) { .wrap { width: min(1180px, 100% - 40px); } }
-
-    /* masthead */
-    .masthead { position: sticky; top: 0; z-index: 5; background: var(--seyd-bg); border-bottom: 1px solid var(--seyd-line); }
-    .masthead .wrap { display: flex; align-items: center; gap: 24px; height: 56px; }
-    .masthead nav { display: flex; gap: 18px; margin-left: auto; font-family: var(--seyd-font-mono); font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; }
-    .masthead nav a { color: var(--seyd-muted); }
-    .masthead nav a:hover { color: var(--seyd-ink); text-decoration: none; }
-    .masthead nav a.button { text-transform: none; letter-spacing: 0; font-family: var(--seyd-font-body); font-size: 13px; padding: 4px 11px; color: var(--seyd-ink); }
-    @media (max-width: 960px) { .masthead nav a:not(.button) { display: none; } }
-
-    /* sections */
-    section { padding: 72px 0; border-bottom: 1px solid var(--seyd-line); }
-    section:last-of-type { border-bottom: none; }
-    @media (max-width: 820px) { section { padding: 48px 0; } }
-    .section-head { display: grid; gap: 14px; margin-bottom: 36px; max-width: 760px; }
-    .section-head h2 { font-size: clamp(26px, 3vw, 36px); line-height: 1.12; letter-spacing: -0.018em; }
-    .section-head .lede { font-size: 16.5px; line-height: 1.55; }
-    .body-text { color: var(--seyd-ink-2); max-width: var(--seyd-measure); line-height: 1.65; }
-    .body-text + .body-text { margin-top: 14px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; align-items: start; }
-    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start; }
-    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; align-items: start; }
-    .grid-23 { display: grid; grid-template-columns: 2fr 3fr; gap: 40px; align-items: start; }
-    .grid-32 { display: grid; grid-template-columns: 3fr 2fr; gap: 40px; align-items: start; }
-    .col { display: grid; gap: 14px; align-content: start; }
-    .grid-2 > *, .grid-3 > *, .grid-4 > *, .grid-23 > *, .grid-32 > * { min-width: 0; } /* a wide <pre> must scroll, not widen the column */
-    @media (max-width: 960px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-3 { grid-template-columns: 1fr; } }
-    @media (max-width: 820px) { .grid-2, .grid-23, .grid-32, .grid-4 { grid-template-columns: 1fr; gap: 28px; } }
-
-    .card.sunk h3 { margin-bottom: 6px; }
-    .card p { font-size: 14px; line-height: 1.5; }
-    .card .tag { margin-bottom: 10px; }
-    .card.lit { border-color: var(--seyd-accent); }
-    .card a.more { display: inline-block; margin-top: 12px; font-family: var(--seyd-font-mono); font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--seyd-accent); }
-    .card a.more::after { content: " →"; }
-    ul.points { margin: 0; padding-left: 18px; color: var(--seyd-ink-2); line-height: 1.55; display: grid; gap: 8px; }
-    ul.points li b { color: var(--seyd-ink); }
-
-    /* hero */
-    .hero { padding: 64px 0 56px; }
-    .hero .grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 56px; align-items: start; }
-    @media (max-width: 960px) { .hero .grid { grid-template-columns: 1fr; gap: 40px; } }
-    .hero h1 { font-size: clamp(34px, 4.8vw, 58px); line-height: 1.04; letter-spacing: -0.022em; max-width: 19ch; }
-    .hero .lede { max-width: 50ch; font-size: 17px; line-height: 1.55; margin-top: 20px; }
-    .hero .cta { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 28px; }
-    .hero .cta a.button { padding: 8px 16px; font-size: 14px; font-weight: 500; }
-    .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin-top: 44px; padding-top: 24px; border-top: 1px solid var(--seyd-line); }
-    @media (max-width: 600px) { .stats { grid-template-columns: 1fr; gap: 18px; } }
-    .stat b { display: block; font-family: var(--seyd-font-display); font-weight: 700; font-size: clamp(26px, 2.6vw, 34px); line-height: 1.05; letter-spacing: -0.02em; color: var(--seyd-ink); font-variant-numeric: tabular-nums; }
-    .stat span { display: block; margin-top: 6px; font-size: 13px; line-height: 1.45; color: var(--seyd-muted); }
-
-    /* the live robot panel */
-    .panel { background: var(--seyd-surface); border: 1px solid var(--seyd-line); border-radius: var(--seyd-radius); padding: 22px 24px 18px; display: flex; flex-direction: column; min-height: 320px; }
-    .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-    .panel-note { font-size: 13px; color: var(--seyd-muted); line-height: 1.5; margin-bottom: 8px; }
-    .robot-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--seyd-line); }
-    .robot-item:last-child { border-bottom: none; }
-    .robot-left { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
-    .robot-left .dot { margin-top: 6px; }
-    .robot-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-    .robot-id { font-family: var(--seyd-font-display); font-weight: 600; font-size: 15px; letter-spacing: -0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .robot-status { font-size: 12.5px; color: var(--seyd-muted); }
-    .robot-status .mono { font-size: 11.5px; }
-    .signal-status { margin-top: auto; padding-top: 18px; display: flex; align-items: center; gap: 8px; font-family: var(--seyd-font-mono); font-size: 11.5px; color: var(--seyd-muted); }
-    .signal-status .dot { width: 6px; height: 6px; }
-
-    /* figures */
-    figure { margin: 0; display: grid; gap: 10px; }
-    figure svg { width: 100%; height: auto; display: block; color: var(--seyd-ink); font-family: var(--seyd-font-mono); }
-    figure svg .lbl { fill: var(--seyd-muted); font-size: 10.5px; }
-    figure svg .node { fill: var(--seyd-ink); font-family: var(--seyd-font-display); font-weight: 600; font-size: 13px; }
-    figure svg .sub { fill: var(--seyd-muted); font-size: 11px; }
-    figcaption { font-size: 12.5px; line-height: 1.5; color: var(--seyd-muted); max-width: 62ch; }
-    .figframe { background: var(--seyd-surface); border: 1px solid var(--seyd-line); border-radius: var(--seyd-radius); padding: 20px 20px 16px; overflow-x: auto; }
-    /* On a phone the diagrams scroll sideways inside their frame rather than shrinking to unreadable. */
-    @media (max-width: 600px) { figure svg { min-width: 520px; } .figframe { padding: 16px 14px 12px; } }
-    .legend { display: flex; gap: 16px; flex-wrap: wrap; font-family: var(--seyd-font-mono); font-size: 11px; color: var(--seyd-muted); }
-    .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; background: var(--seyd-line); }
-    .legend .acc::before { background: var(--seyd-accent); }
-    .legend .amb::before { background: var(--seyd-amber); }
-    .legend .neu::before { background: var(--seyd-muted); }
-    .legend .bud::before { background: transparent; border: 1.5px dashed var(--seyd-accent); box-sizing: border-box; }
-
-    /* tables */
-    .tablewrap table { font-size: 14px; }
-    td .sub { display: block; font-size: 12px; color: var(--seyd-muted); }
-    td.bad { color: var(--seyd-amber); }
-    td.good { color: var(--seyd-accent); font-weight: 600; }
-    tr.us td { background: var(--seyd-surface-2); }
-    tr.us td:first-child { border-radius: var(--seyd-radius) 0 0 var(--seyd-radius); }
-    tr.us td:last-child { border-radius: 0 var(--seyd-radius) var(--seyd-radius) 0; }
-
-    /* code */
-    pre { font-size: 12.5px; line-height: 1.55; }
-    pre .k { color: var(--seyd-accent); }
-    pre .c { color: var(--seyd-muted); }
-    .snippet h3 { margin-bottom: 10px; }
-    .snippet p { margin-top: 10px; font-size: 14px; color: var(--seyd-ink-2); line-height: 1.5; }
-
-    /* roadmap */
-    .road .tag { margin-bottom: 10px; }
-    .road ul.points { font-size: 14px; }
-
-    /* footer */
-    footer { padding: 28px 0 40px; display: flex; gap: 16px 24px; align-items: center; flex-wrap: wrap; font-family: var(--seyd-font-mono); font-size: 11.5px; color: var(--seyd-muted); border-top: 1px solid var(--seyd-line); }
-    footer a { color: var(--seyd-muted); }
-    footer .theme-switch { margin-left: auto; }
-  </style>
+  <link rel="stylesheet" href="./src/landing.css" />
 </head>
 <body>
+  <a class="skip" href="#main">Skip to content</a>
   <header class="masthead">
     <div class="wrap">
       <a class="wordmark" href="./"><i></i>Seyd</a>
-      <nav aria-label="Sections">
-        <a href="#hard">The hard parts</a>
-        <a href="#how">How it works</a>
-        <a href="#reach">Reachability</a>
-        <a href="#integrate">Integrate</a>
-        <a href="#measured">Measured</a>
-        <a href="#cloud">Cloud</a>
-        <a href="#model">Pricing</a>
-        <a href="./docs/">Docs</a>
-        <a class="button" href="./console/">Console</a>
-        <a class="button primary" href="#robots">Live demo</a>
+      <nav aria-label="Main">
+        <a class="wide" href="#video">Why video</a>
+        <a class="wide" href="#start">Ways in</a>
+        <a class="wide" href="#depth">Control</a>
+        <a class="wide" href="#direct">Point to point</a>
+        <a class="wide" href="./docs/">Docs</a>
+        <a class="wide" href="https://github.com/seyd-io/seyd">GitHub</a>
+        <a href="./console/">Sign in</a>
       </nav>
     </div>
   </header>
 
-  <!-- Hero: the pitch on the left, the live fleet on the right -->
-  <section class="hero" id="top">
-    <div class="wrap grid">
-      <div>
-        <p class="eyebrow accent">For engineers building remote operation</p>
-        <h1 style="margin-top:14px">Teleoperation infrastructure for robots and autonomous vehicles.</h1>
-        <p class="lede">Seyd is a software product for fast, secure teleoperation over the public internet. It solves the parts every teleop stack ends up rebuilding: latency, loss, NAT, security, links that narrow without warning. Built once, tuned for driving by camera. Video, sensors and commands go straight from the machine to the operator's browser, with no server in between. Drop it into your robot and your UI. Keep everything else.</p>
-        <div class="cta">
-          <a class="button primary" href="#robots">Drive the live camera</a>
-          <a class="button" href="#hard">How each part is solved</a>
-          <a class="button" href="./docs/">Developer docs</a>
+  <main id="main">
+    <section class="hero" id="hero">
+      <div class="stage" id="stage" aria-hidden="true">
+        <div class="labels"><span id="l-operator">Remote operator</span><span id="l-network">Public internet</span><span id="l-link">Direct, encrypted link</span><span id="l-ship">Research ship</span><span id="l-rov">ROV</span></div>
+      </div>
+      <div class="wrap">
+        <h1>Take your robot's network online.</h1>
+        <p class="lead">Seyd publishes the cameras, data and controls inside your machine over the public internet. It connects point to point and treats video as video, so an operator can see, decide and steer in one short loop. Start with one config file. Go as deep as your robot needs.</p>
+        <div class="actions">
+          <a class="button primary" href="./docs/start/quickstart/">Get started</a>
+          <a class="button" id="demo-link" href="./pilot/?robot=seyd-demo">Try the live demo</a>
         </div>
-        <div class="stats">
-          <div class="stat"><b>17–31 ms</b><span>median robot-to-browser latency, measured over one and two cellular hops</span></div>
-          <div class="stat"><b>0 servers</b><span>in the media path. On a direct session your video never touches our cloud</span></div>
-          <div class="stat"><b>99.3%</b><span>of frames arrive complete at 5% packet loss, repaired on arrival with no round trip</span></div>
+        <p class="hint">An illustration, not live video.</p>
+      </div>
+    </section>
+
+    <section id="video" class="video">
+      <div class="wrap">
+        <div class="head">
+          <h2>Other tunnels move packets. Seyd knows which ones are video.</h2>
+          <p>A VPN or a general relay treats every packet alike. An operator steering by camera needs the newest picture, not every old one. Seyd knows where each frame begins and ends, and which frames the next ones depend on.</p>
         </div>
-      </div>
-      <aside class="panel" id="robots" aria-labelledby="robots-h">
-        <div class="panel-head"><h2 id="robots-h">Live robots</h2><span class="eyebrow">from the cloud</span></div>
-        <p class="panel-note">A real steerable camera on a real network, connected the way a customer robot would be. Take the wheel and judge the latency yourself.</p>
-        <div id="robot-list"><div class="empty">Connecting…</div></div>
-        <div class="signal-status"><span class="dot" id="signal-dot"></span><span id="signal-text">connecting</span></div>
-      </aside>
-    </div>
-  </section>
-
-  <!-- The hard parts: the reader has built or tried a teleop stack and knows this list; each card says what Seyd did about one item and where to read more -->
-  <section id="hard">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">The hard parts</p>
-        <h2>You know the list. Here is what we did about each.</h2>
-        <p class="lede">A WebRTC demo takes a week. Everything after it is the same six problems, and every team that ships teleoperation rebuilds them. Seyd is those six, built once, tuned on real cellular links, and open source on your hardware.</p>
-      </div>
-      <div class="grid-3">
-        <div class="card sunk"><span class="tag on">latency</span><h3>A fixed budget, not a growing buffer</h3><p>No server re-compresses your video and no jitter buffer grows to look smooth. Frames are paced on the camera's clock inside a presentation budget you set, 50 to 150 ms by profile. 17–31 ms median robot to browser over cellular, span stated.</p><a class="more" href="#latency">Latency</a></div>
-        <div class="card sunk"><span class="tag on">the public internet</span><h3>Loss is repaired on arrival, never waited for</h3><p>Every frame carries Reed-Solomon repair material, so most losses are rebuilt without a round trip: 99.3% of frames complete at 5% loss. What repair misses costs one skipped frame, not a second of delay that never comes back.</p><a class="more" href="#loss">Loss</a></div>
-        <div class="card sunk"><span class="tag on">reaching the robot</span><h3>Found, probed and raced before anyone drives</h3><p>Robots sit behind 4G routers, satellite dishes and factory firewalls. Each announces its routes; our prober tests every one from outside before a session; the browser races the reachable ones and keeps the fastest. The fleet list shows who is online and whether direct will work. The relay only as a shown, metered last resort.</p><a class="more" href="#reach">Reachability</a></div>
-        <div class="card sunk"><span class="tag on">security</span><h3>Encrypted end to end; no rogue operator, ever</h3><p>Every byte rides QUIC under TLS 1.3, directly between machine and operator. A robot proves itself with a key it generated and never shares; driving is a short-lived pass signed by our key; who may drive which robot is a grant, and who had control when is in the audit log. Your video never touches our servers on a direct session.</p><a class="more" href="#cloud">Identity and permissions</a></div>
-        <div class="card sunk"><span class="tag on">links that change</span><h3>Measured continuously, adapted at the source</h3><p>Seyd measures the link in a closed loop and asks the camera for less when it narrows, more when it recovers. Where the camera offers several streams it switches instead of re-encoding. Resolution first, frame rate last, keyframes on demand. When the robot's network changes, its routes are re-gathered and announced again, so the operator reconnects to where it is now.</p><a class="more" href="#loss">Adaptation</a></div>
-        <div class="card sunk"><span class="tag on">driving by camera</span><h3>The picture is the operator's eyes. It must be current, not smooth</h3><p>A frame is admitted before its first byte leaves and sent whole; keyframes are never dropped. On a bad second the operator sees now, minus one frame. If the picture cannot be trusted, the screen says so and a clean frame is requested at once, and the HUD shows every number behind it.</p><a class="more" href="#measured">Measured</a></div>
-      </div>
-      <div class="card sunk" style="margin-top:20px"><h3>What is not on the list</h3><p>Your cameras, your autonomy stack, your safety logic and your operator UI. Seyd states its needs, a bitrate ceiling, a keyframe, a latency budget, and your systems decide how to meet them. Where a network still needs a hand, Seyd names the setting: a 4G router with UPnP off wants one UDP port forwarded, Starlink is a documented configuration, and iPhone needs an app because Apple's browsers cannot open the direct path.</p></div>
-    </div>
-  </section>
-
-  <!-- What Seyd is -->
-  <section id="how">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">How it works</p>
-        <h2>Our cloud makes the introduction. Then it gets out of the way.</h2>
-        <p class="lede">A small program on the robot, one element in the operator's web page, and a signalling cloud that brokers a direct, encrypted connection between them. Video, sensors and commands never pass through our servers.</p>
-      </div>
-      <div class="grid-32">
-        <figure>
-          <div class="figframe">
-            <svg viewBox="0 0 660 300" role="img" aria-label="The robot and the operator each announce themselves to the Seyd cloud; video, sensors and commands then travel directly between the two, encrypted, never passing through the cloud.">
-              <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker></defs>
-              <rect x="210" y="8" width="240" height="74" rx="6" fill="var(--seyd-surface-2)" stroke="var(--seyd-line)"/>
-              <text class="node" x="330" y="34" text-anchor="middle">Seyd cloud · EU</text>
-              <text class="sub" x="330" y="54" text-anchor="middle">who is online, who may connect</text>
-              <text class="sub" x="330" y="70" text-anchor="middle">a few kilobytes per session</text>
-
-              <rect x="0" y="140" width="180" height="140" rx="6" fill="none" stroke="currentColor" stroke-opacity=".6"/>
-              <text class="node" x="90" y="168" text-anchor="middle">Your robot</text>
-              <rect x="14" y="182" width="152" height="26" rx="3" fill="var(--seyd-accent-bg)"/>
-              <text x="90" y="200" text-anchor="middle" font-size="11" fill="var(--seyd-accent)">seydd or the SDK</text>
-              <text class="sub" x="90" y="230" text-anchor="middle">cameras &amp; sensors</text>
-              <text class="sub" x="90" y="250" text-anchor="middle">your control software</text>
-
-              <rect x="480" y="140" width="180" height="140" rx="6" fill="none" stroke="currentColor" stroke-opacity=".6"/>
-              <text class="node" x="570" y="168" text-anchor="middle">Your operator</text>
-              <rect x="494" y="182" width="152" height="26" rx="3" fill="var(--seyd-accent-bg)"/>
-              <text x="570" y="200" text-anchor="middle" font-size="11" fill="var(--seyd-accent)">&lt;seyd-video&gt; element</text>
-              <text class="sub" x="570" y="230" text-anchor="middle">live video &amp; gauges</text>
-              <text class="sub" x="570" y="250" text-anchor="middle">wheel or joystick</text>
-
-              <line x1="128" y1="140" x2="216" y2="86" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="4 4" marker-end="url(#ar)"/>
-              <text class="lbl" x="140" y="106" text-anchor="end">I'm online</text>
-              <line x1="532" y1="140" x2="444" y2="86" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="4 4" marker-end="url(#ar)"/>
-              <text class="lbl" x="520" y="106" text-anchor="start">let me drive robot X</text>
-
-              <line x1="186" y1="205" x2="474" y2="205" stroke="var(--seyd-accent)" stroke-width="3" marker-end="url(#ar)" marker-start="url(#ar)" style="color: var(--seyd-accent)"/>
-              <text x="330" y="192" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--seyd-accent)">video · sensors · commands</text>
-              <text class="lbl" x="330" y="228" text-anchor="middle">direct · encrypted · QUIC</text>
-            </svg>
-          </div>
-          <figcaption>The two thin lines are coordination and carry a few kilobytes. The thick line carries everything that matters, and our servers never see it.</figcaption>
-        </figure>
-        <div class="col">
-          <div class="card sunk"><h3>Your video, untouched</h3><p>We forward your camera's own encoded bytes. Never decoded, re-compressed or stored. Quality is whatever your camera produces; privacy is structural, not a policy.</p></div>
-          <div class="card sunk"><h3>One driver, many watchers</h3><p>One click takes the wheel; colleagues watch the same feed read-only. The robot itself enforces a single driver, and the console shows who has it.</p></div>
-          <div class="card sunk"><h3>Honest when it cannot connect</h3><p>If a network blocks direct connections, Seyd names what it found and the setting to change. If you allow it, our relay carries the session as a last resort, and every screen says so.</p></div>
+        <div class="lanes">
+          <figure class="lane">
+            <figcaption><strong>VPN or relay over TCP</strong><span class="state" id="s-tunnel">Picture is current</span></figcaption>
+            <canvas id="lane-tunnel" role="img" aria-label="VPN or relay over TCP: a frame loses a piece, and every frame behind it queues up until the piece is sent again. The picture falls behind."></canvas>
+            <p>Delivers everything in order. One lost piece holds up every frame behind it until it has been sent again.</p>
+          </figure>
+          <figure class="lane ours">
+            <figcaption><strong><i></i>Seyd</strong><span class="state" id="s-seyd">Picture is current</span></figcaption>
+            <canvas id="lane-seyd" role="img" aria-label="Seyd: a frame loses a piece, which is rebuilt from spare data that travelled with the frame. The picture stays current."></canvas>
+            <p>Sends spare data with every frame, shown as an outline. A lost piece is rebuilt on arrival and nothing waits.</p>
+          </figure>
+          <p class="other">A VPN over UDP doesn't queue, but it can't repair the frame either, so the picture breaks up instead.</p>
+        </div>
+        <div class="treat">
+          <div><h3>Repaired on arrival</h3><p>Spare data travels with each frame, so many losses are fixed without asking the robot to send again.</p></div>
+          <div><h3>Current, not complete</h3><p>If a frame can't be saved it is skipped, and Seyd asks the camera for a clean one. Delay doesn't pile up.</p></div>
+          <div><h3>Adapted at the camera</h3><p>When the link narrows, Seyd asks for a smaller stream before the queue grows. Nothing is re-encoded on the way.</p></div>
+          <div><h3>Commands stay quick</h3><p>Each command travels on its own, so one lost packet never holds up the next.</p></div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- Latency -->
-  <section id="latency">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">Latency</p>
-        <h2>Delay is a stack of small numbers. We removed the two biggest.</h2>
-        <p class="lede">Video-call technology re-compresses your video on a server and holds frames in a buffer that grows so playback looks smooth. Both exist for someone else's problem. Seyd does neither.</p>
+    <section class="wrap publish">
+      <div class="head">
+        <h2>Publish what your robot already runs</h2>
+        <p>Pick the streams, topics and ports you want to reach. They share one connection, and everything else stays private.</p>
       </div>
-      <div class="grid-23">
-        <div class="col">
-          <p class="body-text">What remains is your camera's encoder, the browser's decoder, the speed of light, and a presentation budget you set. Frames are paced on the camera's clock inside that budget, so the picture is steady and never drifts further behind.</p>
-          <div class="card sunk"><h3>A growing buffer is the enemy</h3><p>A jitter buffer trades time for smoothness. Fine for a film. For a human steering two tonnes, it means acting on a world that has moved on. Seyd's budget is fixed, 50 to 150 ms by profile, and never grows to hide a bad second.</p></div>
-          <div class="card sunk"><h3>Off the main thread</h3><p>Decoding and pacing run in a worker. Your web app cannot stutter the video by being busy.</p></div>
+      <div class="board">
+        <div class="tabs" role="tablist" aria-label="What your robot runs"><button type="button" role="tab" id="tab-camera" aria-controls="map-camera" aria-selected="true">Cameras and UDP</button><button type="button" role="tab" id="tab-ros2" aria-controls="map-ros2" aria-selected="false" tabindex=-1>ROS 2</button><button type="button" role="tab" id="tab-dds" aria-controls="map-dds" aria-selected="false" tabindex=-1>DDS</button></div>
+        <div class="map" role="tabpanel" id="map-camera" aria-labelledby="tab-camera">
+          <div class="side"><h3>On your robot's network</h3><ul><li><code>rtsp://192.168.1.20/main</code><span>Front camera</span></li><li><code>rtsp://192.168.1.21/main</code><span>Rear camera</span></li><li><code>udp://127.0.0.1:5002</code><span>Vehicle state</span></li><li><code>udp://127.0.0.1:5004</code><span>Drive input</span></li></ul></div>
+          <div class="link"><svg class="wires" viewBox="0 0 400 256" preserveAspectRatio="none" aria-hidden="true"><path class="wire" d="M0 32 C70 32 60 128 130 128 H270 C340 128 330 32 400 32"/><path class="pulse out" pathLength="100" d="M0 32 C70 32 60 128 130 128 H270 C340 128 330 32 400 32"/><path class="wire" d="M0 96 C70 96 60 128 130 128 H270 C340 128 330 96 400 96"/><path class="pulse out" pathLength="100" d="M0 96 C70 96 60 128 130 128 H270 C340 128 330 96 400 96"/><path class="wire" d="M0 160 C70 160 60 128 130 128 H270 C340 128 330 160 400 160"/><path class="pulse out" pathLength="100" d="M0 160 C70 160 60 128 130 128 H270 C340 128 330 160 400 160"/><path class="wire" d="M0 224 C70 224 60 128 130 128 H270 C340 128 330 224 400 224"/><path class="pulse in" pathLength="100" d="M0 224 C70 224 60 128 130 128 H270 C340 128 330 224 400 224"/><path class="trunk" d="M130 128 H270"/></svg><p>One direct, <br>encrypted connection</p></div>
+          <div class="side"><h3>In your app, anywhere</h3><ul><li><code>main</code><span>Live video</span></li><li><code>rear</code><span>Live video</span></li><li><code>telemetry</code><span>Messages you receive</span></li><li><code>drive</code><span>Commands you send</span></li></ul></div>
+          <p class="map-note">Point Seyd at a camera stream or a UDP port. Your existing software stays as it is.</p>
         </div>
-        <figure>
-          <div class="figframe">
-            <div class="legend" style="margin-bottom:12px"><span class="neu">shared by both: encode, decode</span><span class="amb">steps Seyd removes</span><span class="bud">Seyd's fixed presentation budget</span></div>
-            <svg viewBox="0 0 660 156" role="img" aria-label="Software delay before video reaches the screen. Video-call technology: encode 10 ms, server re-compression 20 ms, a jitter buffer of 50 to 200 milliseconds, decode 5 ms; 85 to 235 milliseconds in total. Seyd: encode 10 ms, decode 5 ms, and a fixed presentation budget the operator chooses, 50 to 150 milliseconds by profile.">
-              <g stroke="currentColor" stroke-opacity=".12">
-                <line x1="132" y1="40" x2="132" y2="150"/><line x1="232.8" y1="40" x2="232.8" y2="150"/>
-                <line x1="333.6" y1="40" x2="333.6" y2="150"/><line x1="434.4" y1="40" x2="434.4" y2="150"/>
-                <line x1="535.2" y1="40" x2="535.2" y2="150"/><line x1="636" y1="40" x2="636" y2="150"/>
-              </g>
-              <g class="lbl" text-anchor="middle">
-                <text x="132" y="30">0</text><text x="232.8" y="30">50</text><text x="333.6" y="30">100</text>
-                <text x="434.4" y="30">150</text><text x="535.2" y="30">200</text><text x="636" y="30">250 ms</text>
-              </g>
-
-              <text x="120" y="66" text-anchor="end" font-size="11.5" fill="currentColor">Video-call tech</text>
-              <text x="120" y="83" text-anchor="end" font-size="11.5" font-weight="600" fill="var(--seyd-amber)">85–235 ms</text>
-              <rect x="132" y="54" width="18.2" height="30" fill="var(--seyd-muted)"><title>encode on the camera — 10 ms</title></rect>
-              <rect x="152.2" y="54" width="38.3" height="30" fill="var(--seyd-amber)"><title>re-compression on a server — 20 ms</title></rect>
-              <rect x="192.5" y="54" width="98.8" height="30" rx="0" fill="var(--seyd-amber)" opacity=".7"><title>jitter buffer — 50 ms at best, up to 200 ms</title></rect>
-              <rect x="293.3" y="54" width="10.1" height="30" fill="var(--seyd-muted)"><title>decode in the browser — 5 ms</title></rect>
-              <line x1="305.4" y1="69" x2="605.8" y2="69" stroke="var(--seyd-amber)" stroke-dasharray="5 4" stroke-opacity=".85"/>
-              <line x1="605.8" y1="57" x2="605.8" y2="81" stroke="var(--seyd-amber)" stroke-width="1.5"/>
-              <text class="lbl" x="601" y="50" text-anchor="end" fill="var(--seyd-amber)">235 ms when the buffer is full</text>
-
-              <text x="120" y="124" text-anchor="end" font-size="11.5" fill="currentColor">Seyd</text>
-              <text x="120" y="141" text-anchor="end" font-size="11.5" font-weight="600" fill="var(--seyd-accent)">15 ms + budget</text>
-              <rect x="132" y="112" width="18.2" height="30" fill="var(--seyd-muted)"><title>encode on the camera — 10 ms</title></rect>
-              <rect x="152.2" y="112" width="8.1" height="30" fill="var(--seyd-muted)"><title>decode in the browser — 5 ms</title></rect>
-              <rect x="162.3" y="112" width="100.8" height="30" fill="var(--seyd-accent-bg)" stroke="var(--seyd-accent)" stroke-dasharray="4 3"><title>presentation budget — fixed, 50 to 150 ms by profile; the operator's choice</title></rect>
-              <text class="lbl" x="268" y="131" fill="var(--seyd-accent)">fixed budget, yours to set</text>
-            </svg>
-          </div>
-          <figcaption>Software stages only; flight time across the internet is the same for both and set by distance. The two amber steps are the ones Seyd removes by design, not by tuning. The dashed box is a budget the operator sets once, not a buffer that grows.</figcaption>
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <!-- Bad seconds -->
-  <section id="loss">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">Loss</p>
-        <h2>Mobile networks have a bad second every minute. We plan for it.</h2>
-        <p class="lede">You cannot stop a network from losing packets. You can decide what happens when it does.</p>
-      </div>
-      <div class="grid-2">
-        <div class="col">
-          <ul class="points">
-            <li><b>Never fall behind.</b> On a hiccup Seyd skips a frame instead of adding delay. The operator always sees now.</li>
-            <li><b>Repair without a round trip.</b> Every frame carries spare Reed-Solomon material, so most losses are rebuilt on arrival.</li>
-            <li><b>Whole frame or nothing.</b> A frame is admitted before its first byte leaves. A torn frame costs a second of smear; a skipped one costs a fortieth.</li>
-            <li><b>Adapt at the source.</b> Seyd measures the link and asks the camera for less when it narrows, more when it recovers. Where the camera offers several streams, Seyd switches instead of re-encoding. Resolution first, frame rate last: frame interval is latency.</li>
-            <li><b>Never lie to the operator.</b> If the picture cannot be trusted, the screen says so and a clean frame is requested at once.</li>
-          </ul>
-          <div class="card sunk"><h3>What the repair is worth</h3><p>At 5% packet loss, <b style="color:var(--seyd-accent)">99.3%</b> of frames still arrive complete. Without repair material, 71.9% do, and every damaged frame smears the ones after it.</p></div>
+        <div class="map" role="tabpanel" id="map-ros2" aria-labelledby="tab-ros2" hidden>
+          <div class="side"><h3>On your robot's network</h3><ul><li><code>/camera/h264</code><span>Encoded video</span></li><li><code>/odom</code><span>nav_msgs/Odometry</span></li><li><code>/battery_state</code><span>sensor_msgs/BatteryState</span></li><li><code>/cmd_vel</code><span>geometry_msgs/Twist</span></li></ul></div>
+          <div class="link"><svg class="wires" viewBox="0 0 400 256" preserveAspectRatio="none" aria-hidden="true"><path class="wire" d="M0 32 C70 32 60 128 130 128 H270 C340 128 330 32 400 32"/><path class="wire" d="M0 96 C70 96 60 128 130 128 H270 C340 128 330 96 400 96"/><path class="wire" d="M0 160 C70 160 60 128 130 128 H270 C340 128 330 160 400 160"/><path class="wire" d="M0 224 C70 224 60 128 130 128 H270 C340 128 330 224 400 224"/><path class="trunk" d="M130 128 H270"/></svg><p>One direct, <br>encrypted connection</p></div>
+          <div class="side"><h3>In your app, anywhere</h3><ul><li><code>camera</code><span>Live video</span></li><li><code>odom</code><span>Messages you receive</span></li><li><code>battery_state</code><span>Messages you receive</span></li><li><code>cmd_vel</code><span>Commands you send</span></li></ul></div>
+          <p class="map-note">Pick topics by name. Video gets its own path, and everything else in the graph stays on the robot.</p>
         </div>
-        <figure>
-          <div class="figframe">
-            <div class="legend" style="margin-bottom:12px"><span class="amb">video-call tech</span><span class="acc">Seyd</span></div>
-            <svg viewBox="0 0 480 200" role="img" aria-label="During a one-second network dip, a buffering system's delay rises and stays high, while Seyd skips a single frame and returns immediately to its normal delay.">
-              <rect x="180" y="36" width="70" height="128" fill="var(--seyd-amber-bg)"/>
-              <text class="lbl" x="215" y="30" text-anchor="middle" fill="var(--seyd-amber)">bad second</text>
-              <line x1="60" y1="36" x2="60" y2="160" stroke="currentColor" stroke-opacity=".25"/>
-              <line x1="60" y1="160" x2="462" y2="160" stroke="currentColor" stroke-opacity=".25"/>
-              <text class="lbl" x="56" y="44" text-anchor="end">delay</text>
-              <text class="lbl" x="460" y="176" text-anchor="end">time</text>
-
-              <polyline points="60,140 180,140 215,100 250,70 460,70" fill="none" stroke="var(--seyd-amber)" stroke-width="2"><title>video-call tech: delay rises during the dip and stays high</title></polyline>
-              <text class="lbl" x="456" y="62" text-anchor="end" fill="var(--seyd-amber)">delay stays</text>
-
-              <polyline points="60,150 190,150 205,132 218,150 460,150" fill="none" stroke="var(--seyd-accent)" stroke-width="2"><title>Seyd: one frame skipped, delay returns at once</title></polyline>
-              <text class="lbl" x="205" y="124" text-anchor="middle">one frame skipped</text>
-              <text class="lbl" x="456" y="144" text-anchor="end" fill="var(--seyd-accent)">stays current</text>
-            </svg>
-          </div>
-          <figcaption>A buffering system absorbs a dip by adding delay that never comes back. Seyd drops one frame and stays in the present. Tuned on real cellular links, not a lab network.</figcaption>
-        </figure>
-      </div>
-    </div>
-  </section>
-
-  <!-- Reachability -->
-  <section id="reach">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">Reachability</p>
-        <h2>The hard part is not the video. It is reaching the robot.</h2>
-        <p class="lede">Robots sit behind 4G routers, satellite dishes and factory firewalls, networks built to keep connections out. Seyd works the problem before anyone tries to connect.</p>
-      </div>
-      <div class="grid-32">
-        <figure>
-          <div class="figframe">
-            <svg viewBox="0 0 660 250" role="img" aria-label="The robot offers several possible routes to itself. Our prober tests each from the outside and marks which are reachable. The browser races the reachable ones and keeps the fastest. Only if none work, and the robot allows it, does the session fall back to the relay.">
-              <defs><marker id="ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker></defs>
-              <rect x="4" y="88" width="104" height="66" rx="6" fill="none" stroke="currentColor" stroke-opacity=".6"/>
-              <text class="node" x="56" y="116" text-anchor="middle">Robot</text>
-              <text class="sub" x="56" y="136" text-anchor="middle">lists routes</text>
-
-              <g stroke="currentColor" stroke-opacity=".45" style="color: var(--seyd-ink)">
-                <line x1="108" y1="112" x2="184" y2="52"  stroke-width="1.2" marker-end="url(#ar2)"/>
-                <line x1="108" y1="118" x2="184" y2="106" stroke-width="1.2" marker-end="url(#ar2)"/>
-                <line x1="108" y1="126" x2="184" y2="160" stroke-width="1.2" marker-end="url(#ar2)"/>
-                <line x1="108" y1="134" x2="184" y2="212" stroke-width="1.2" marker-end="url(#ar2)"/>
-              </g>
-              <g>
-                <rect x="190" y="34" width="160" height="36" rx="4" fill="var(--seyd-surface-2)"/><text class="sub" x="270" y="57" text-anchor="middle">same network</text>
-                <rect x="190" y="88" width="160" height="36" rx="4" fill="var(--seyd-surface-2)"/><text class="sub" x="270" y="111" text-anchor="middle">router port mapping</text>
-                <rect x="190" y="142" width="160" height="36" rx="4" fill="var(--seyd-surface-2)"/><text class="sub" x="270" y="165" text-anchor="middle">IPv6 address</text>
-                <rect x="190" y="194" width="160" height="36" rx="4" fill="var(--seyd-surface-2)"/><text class="sub" x="270" y="217" text-anchor="middle">public address</text>
-              </g>
-
-              <rect x="384" y="88" width="136" height="66" rx="6" fill="var(--seyd-surface)" stroke="var(--seyd-accent)" stroke-width="1.6"/>
-              <text class="node" x="452" y="112" text-anchor="middle" fill="var(--seyd-accent)">Prober</text>
-              <text class="sub" x="452" y="130" text-anchor="middle">tests every route</text>
-              <text class="sub" x="452" y="144" text-anchor="middle">from outside</text>
-              <g stroke="currentColor" stroke-opacity=".35">
-                <line x1="350" y1="52"  x2="382" y2="104"/><line x1="350" y1="106" x2="382" y2="114"/>
-                <line x1="350" y1="160" x2="382" y2="126"/><line x1="350" y1="212" x2="382" y2="138"/>
-              </g>
-
-              <line x1="520" y1="118" x2="548" y2="118" stroke="var(--seyd-accent)" stroke-width="2.5" marker-end="url(#ar2)" style="color: var(--seyd-accent)"/>
-              <rect x="554" y="88" width="102" height="66" rx="6" fill="none" stroke="currentColor" stroke-opacity=".6"/>
-              <text class="node" x="605" y="112" text-anchor="middle">Browser</text>
-              <text class="sub" x="605" y="130" text-anchor="middle">races them,</text>
-              <text class="sub" x="605" y="144" text-anchor="middle">keeps fastest</text>
-
-              <line x1="452" y1="154" x2="452" y2="222" stroke="var(--seyd-amber)" stroke-dasharray="4 3"/>
-              <rect x="282" y="222" width="374" height="22" rx="4" fill="var(--seyd-amber-bg)"/>
-              <text x="469" y="237" text-anchor="middle" font-size="10.5" fill="var(--seyd-amber)">none reachable → relay, robot permitting, always shown</text>
-            </svg>
-          </div>
-          <figcaption>Routes are tested before a session starts, so a misconfigured network shows up at setup, not during a demo.</figcaption>
-        </figure>
-        <div class="col">
-          <div class="card sunk"><h3>Known before anyone connects</h3><p>The console shows each robot's reachability up front: direct connection likely, or this site needs a change, with the change named.</p></div>
-          <div class="card sunk"><h3>Typical deployments</h3><p><b>Office or depot Wi-Fi:</b> works out of the box. <b>4G/5G routers:</b> enable UPnP or NAT-PMP and Seyd opens the pinhole itself, or forward one UDP port once. <b>Starlink:</b> a documented configuration.</p></div>
-          <div class="card sunk"><span class="tag warn">relayed</span><h3>When direct is impossible</h3><p>The direct race always runs first. Only when it fails, and the robot permits it, does the session go through our relay. The HUD, the status line and the guidance box all say so, and why. Metered, priced separately, never hidden.</p></div>
+        <div class="map" role="tabpanel" id="map-dds" aria-labelledby="tab-dds" hidden>
+          <div class="side"><h3>On your robot's network</h3><ul><li><code>rtsp://10.0.0.8/main</code><span>Mast camera</span></li><li><code>VehicleState</code><span>Topic</span></li><li><code>Position</code><span>Topic</span></li><li><code>ManualControl</code><span>Topic</span></li></ul></div>
+          <div class="link"><svg class="wires" viewBox="0 0 400 256" preserveAspectRatio="none" aria-hidden="true"><path class="wire" d="M0 32 C70 32 60 128 130 128 H270 C340 128 330 32 400 32"/><path class="wire" d="M0 96 C70 96 60 128 130 128 H270 C340 128 330 96 400 96"/><path class="wire" d="M0 160 C70 160 60 128 130 128 H270 C340 128 330 160 400 160"/><path class="wire" d="M0 224 C70 224 60 128 130 128 H270 C340 128 330 224 400 224"/><path class="trunk" d="M130 128 H270"/></svg><p>One direct, <br>encrypted connection</p></div>
+          <div class="side"><h3>In your app, anywhere</h3><ul><li><code>mast</code><span>Live video</span></li><li><code>VehicleState</code><span>Samples you receive</span></li><li><code>Position</code><span>Samples you receive</span></li><li><code>ManualControl</code><span>Samples you send</span></li></ul></div>
+          <p class="map-note">Carry the real-time topics you pick across the internet, with video on its own path instead of as one more topic.</p>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- Integration -->
-  <section id="integrate">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">Integration</p>
-        <h2>Point Seyd at what you already have.</h2>
-        <p class="lede">Seyd does not replace your cameras, your autonomy stack or your safety logic. It states its needs; your systems decide how to meet them. A first integration is an afternoon. The <a href="./docs/">developer docs</a> walk through every form factor, with the API references generated from the code.</p>
+    <section id="start" class="wrap start">
+      <div class="head">
+        <h2>Fits the robot you already have</h2>
+        <p>Start with a config file, or build Seyd into your own program. Every option runs the same core, so you can change your mind later without touching the operator's side.</p>
       </div>
-      <div class="grid-2">
-        <div class="snippet">
-          <h3>On the robot: a short configuration file</h3>
-<pre><span class="c"># /etc/seyd/seydd.toml — the daemon needs no code</span>
-[[channel]]
-kind  = <span class="k">"video"</span>
-name  = <span class="k">"main"</span>
-input = <span class="k">"rtsp://192.168.1.20:554/Streaming/Channels/101"</span>
-codec = <span class="k">"avc1.42001f"</span>          <span class="c"># or rtp://0.0.0.0:5000</span>
+        <h3>On the robot</h3>
+        <div class="tabs" role="tablist" aria-label="Ways to add Seyd to a robot"><button type="button" role="tab" id="tab-daemon" aria-controls="way-daemon" aria-selected="true">Config file</button><button type="button" role="tab" id="tab-python" aria-controls="way-python" aria-selected="false" tabindex=-1>Python</button><button type="button" role="tab" id="tab-c" aria-controls="way-c" aria-selected="false" tabindex=-1>C and C++</button><button type="button" role="tab" id="tab-rust" aria-controls="way-rust" aria-selected="false" tabindex=-1>Rust</button><button type="button" role="tab" id="tab-ros" aria-controls="way-ros" aria-selected="false" tabindex=-1>ROS 2</button></div>
+        <div class="way" role="tabpanel" id="way-daemon" aria-labelledby="tab-daemon">
+          <div><h4>No code at all</h4><p>For a robot whose camera already has a network stream. Seyd runs beside your software, whatever language it is written in, and talks to it over local UDP.</p><p><a href="./docs/robot/daemon/">Set up with a config file</a></p></div>
+          <figure><figcaption>seydd.toml</figcaption><pre tabindex="0"><code>[agent]
+robot_id   = "my-robot"
+signal_url = "wss://signal.seyd.io/ws"
 
 [[channel]]
-kind  = <span class="k">"sensor"</span>
-name  = <span class="k">"telemetry"</span>
-input = <span class="k">"udp://127.0.0.1:5002"</span>
+kind  = "video"
+name  = "main"
+input = "rtsp://192.168.1.20/main"
 
 [[channel]]
-kind   = <span class="k">"command"</span>
-name   = <span class="k">"drive"</span>
-output = <span class="k">"udp://127.0.0.1:5004"</span></pre>
-          <p>The daemon runs on the robot's own Linux computer, reads the stream the camera already produces and hands commands to your control software as UDP datagrams. It tells your systems when the camera should adjust and when an operator connects or leaves.</p>
-        </div>
-        <div class="snippet">
-          <h3>On the operator side: one element on a web page</h3>
-<pre>&lt;script type="module"&gt;import <span class="k">'@seyd/web'</span>;&lt;/script&gt;
+kind  = "sensor"
+name  = "telemetry"
+input = "udp://127.0.0.1:5002"
 
-&lt;<span class="k">seyd-video</span> robot-id="lift-truck-07"&gt;&lt;/seyd-video&gt;
-&lt;<span class="k">seyd-hud</span>&gt;&lt;/seyd-hud&gt;</pre>
-          <p>A live, drivable feed inside your own web app: your branding, your workflow. Connection health, a "someone else is driving" indicator and the relayed-session notice come with it. Any framework; the elements are plain custom elements.</p>
-          <h3 style="margin-top:22px">Or the engine directly</h3>
-<pre><span class="k">seyd_agent_create</span>(&amp;cfg, &amp;callbacks, &amp;agent);
-<span class="k">seyd_push_frame</span>(agent, video, au, len, keyframe, capture_ts_us);</pre>
-          <p>One Rust core with a C ABI. The daemon, Python, C++ and ROS 2 are thin wrappers with no protocol logic, so nothing drifts.</p>
+[[channel]]
+kind   = "command"
+name   = "drive"
+output = "udp://127.0.0.1:5004"</code></pre></figure>
         </div>
-      </div>
-      <div class="grid-23" style="margin-top:44px">
-        <div>
-          <p class="eyebrow accent">With a coding agent</p>
-          <h3>Or say what you have, and let your agent do the integration.</h3>
-          <p class="body-text" style="margin-top:10px;font-size:14px">The Seyd skill is a folder you drop into Claude Code, or any agent that reads the Agent Skills format. It carries every form factor, the publisher contract, enrolment and access, the network and the verification ladder. The agent reads your code, asks about what it cannot see, writes the plan and then builds it. <a href="./docs/start/agent-skill/">Install it from the docs</a>, then type something like these.</p>
+        <div class="way" role="tabpanel" id="way-python" aria-labelledby="tab-python" hidden>
+          <div><h4>Inside your Python program</h4><p>For a program that already holds the encoded video, such as a GStreamer pipeline or a research stack. Push frames in, get commands out.</p><p><a href="./docs/robot/python/">Build a robot in Python</a></p></div>
+          <figure><figcaption>robot.py</figcaption><pre tabindex="0"><code>from seyd import Agent, ChannelKind
+
+with Agent("my-robot", "wss://signal.seyd.io/ws") as agent:
+    video = agent.add_channel(ChannelKind.VIDEO, "main", fps=25)
+    agent.add_channel(ChannelKind.COMMAND, "drive")
+
+    agent.on_command = lambda channel, data: motors.apply(data)
+    agent.on_session_ended = lambda sid, reason: motors.park()
+
+    agent.start()
+    for f in encoder:
+        agent.push_frame(video, f.data, keyframe=f.key,
+                         capture_ts_us=f.time_us)</code></pre></figure>
         </div>
-        <div id="prompt-deck"></div>
+        <div class="way" role="tabpanel" id="way-c" aria-labelledby="tab-c" hidden>
+          <div><h4>Compiled into your own software</h4><p>For embedded software in C, C++, Go or any language that can call C. One header, one library, and no waiting calls in your video path.</p><p><a href="./docs/robot/c/">Build a robot in C</a></p></div>
+          <figure><figcaption>robot.c</figcaption><pre tabindex="0"><code>seyd_config cfg = {.robot_id = "my-robot",
+                   .signal_url = "wss://signal.seyd.io/ws",
+                   .credential_path = "./robot.key",
+                   .ipv6 = true, .port_mapping = true};
+seyd_callbacks on = {.on_command = drive,
+                     .on_session_ended = park};
+seyd_agent_create(&amp;cfg, &amp;on, &amp;agent);
+
+seyd_channel_config cam = {.kind = SEYD_CHANNEL_VIDEO, .name = "main",
+                           .codec = "avc1.42001f", .fps = 25};
+seyd_channel_add(agent, &amp;cam, &amp;video);
+seyd_agent_start(agent);
+
+seyd_push_frame(agent, video, data, len, keyframe, capture_us);</code></pre></figure>
+        </div>
+        <div class="way" role="tabpanel" id="way-rust" aria-labelledby="tab-rust" hidden>
+          <div><h4>The core itself</h4><p>For a robot program in Rust. You use the same library that the config-file version and the other SDKs are built on.</p><p><a href="./docs/robot/rust/">Build a robot in Rust</a></p></div>
+          <figure><figcaption>main.rs</figcaption><pre tabindex="0"><code>let (agent, mut events) = Agent::start(cfg).await?;
+
+agent.push_video(1, VideoFrame { data, keyframe, capture_ts_us });
+
+while let Some(event) = events.recv().await {
+    match event {
+        AgentEvent::Command { payload, .. } =&gt; motors.apply(&amp;payload),
+        AgentEvent::SessionEnded { .. } =&gt; motors.park(),
+        _ =&gt; {}
+    }
+}</code></pre></figure>
+        </div>
+        <div class="way" role="tabpanel" id="way-ros" aria-labelledby="tab-ros" hidden>
+          <div><h4>A node in your graph</h4><p>For a ROS 2 robot. Name the topics to publish and the ones an operator may write to. Seyd subscribes like any other node.</p><p><a href="./docs/start/form-factor/">Compare the options</a></p></div>
+          <figure><figcaption>Topics, as the node will read them</figcaption><pre tabindex="0"><code>robot_id: my-robot
+
+video:
+  main: /camera/h264
+
+publish:
+  - /odom
+  - /battery_state
+
+accept:
+  - /cmd_vel</code></pre></figure>
+        </div>
+
+        <h3>In your app</h3>
+        <div class="tabs" role="tablist" aria-label="Ways to add Seyd to an app"><button type="button" role="tab" id="tab-player" aria-controls="way-player" aria-selected="true">Ready-made player</button><button type="button" role="tab" id="tab-own" aria-controls="way-own" aria-selected="false" tabindex=-1>Your own interface</button></div>
+        <div class="way" role="tabpanel" id="way-player" aria-labelledby="tab-player">
+          <div><h4>One element in your page</h4><p>Works in plain HTML, React, Vue or Svelte. It connects, plays the video, and tells the operator what to fix if the network says no.</p><p><a href="./docs/pilot/web-components/">Use the player</a></p></div>
+          <figure><figcaption>Your web app</figcaption><pre tabindex="0"><code>&lt;seyd-video id="robot" robot-id="my-robot"
+  signal-url="wss://signal.seyd.io/ws"&gt;&lt;/seyd-video&gt;
+
+&lt;script type="module"&gt;
+  import '@seyd/web';
+  robot.addEventListener('seyd-session', ({ detail: session }) =&gt; {
+    session.on('sensor', ({ channel, data }) =&gt; show(channel.name, data));
+    forward.onclick = () =&gt; session.send('drive', { throttle: 0.4 });
+  });
+&lt;/script&gt;</code></pre></figure>
+        </div>
+        <div class="way" role="tabpanel" id="way-own" aria-labelledby="tab-own" hidden>
+          <div><h4>Every frame and number, in your hands</h4><p>For a control room with its own look. Draw the frames yourself, react to link quality, and bring your own joystick.</p><p><a href="./docs/pilot/session-api/">Build your own interface</a></p></div>
+          <figure><figcaption>operator.ts</figcaption><pre tabindex="0"><code>import { SeydSession } from '@seyd/core';
+
+const session = new SeydSession({ signalUrl, token, emitFrames: true });
+
+session.on('frame', ({ frame }) =&gt; { draw(frame); frame.close(); });
+session.on('link', ({ state, rttMs }) =&gt; showLink(state, rttMs));
+session.on('sensor', ({ channel, data }) =&gt; show(channel.name, data));
+
+await session.connect('my-robot');</code></pre></figure>
+        </div>
+
+        <h3>Or hand it to your coding agent</h3>
+        <div class="agent">
+          <blockquote>I have a warehouse rover with a camera that publishes RTSP. We drive it over Wi-Fi today. I want to drive it from the office across town. Integrate it with Seyd.</blockquote>
+          <p>The Seyd skill reads your code, asks about what it can't see, picks the right option and writes the plan before it builds. <a href="./docs/start/agent-skill/">Get the skill</a></p>
+        </div>
+    </section>
+
+    <section id="depth" class="wrap depth">
+      <div class="head">
+        <h2>Simple on day one. Every control when you need it.</h2>
+        <p>The defaults handle routers, repair and bitrate for you. When the job gets harder, you take over one part at a time.</p>
       </div>
-      <div class="tablewrap" style="margin-top:40px">
+      <!-- The numbers are the constants in packages/seyd-qos/src/lib.rs; change them together. -->
+      <div class="qos">
+        <h3>Choose what matters most, even while driving</h3>
+        <div class="scroll" tabindex="0" role="region" aria-label="The three quality profiles">
         <table>
-          <thead><tr><th>Piece</th><th>Who uses it</th><th style="width:16%">State</th></tr></thead>
+          <thead><tr><td></td><th scope="col"><code>latency</code>Quick reactions</th><th scope="col"><code>balanced</code>Everyday driving</th><th scope="col"><code>quality</code>Close inspection</th></tr></thead>
           <tbody>
-            <tr><td><b>seydd</b> daemon</td><td>Anyone who wants it running: a config file, no code. RTSP, RTP and UDP inputs</td><td><span class="tag on">shipping</span></td></tr>
-            <tr><td><b>@seyd/web</b> on <b>@seyd/core</b></td><td>The web app an operator drives from: custom elements, or the session API for your own UI</td><td><span class="tag on">shipping</span></td></tr>
-            <tr><td><b>libseyd</b> C ABI</td><td>The foundation every wrapper attaches to</td><td><span class="tag on">shipping</span></td></tr>
-            <tr><td><b>Python</b> SDK</td><td>Research robots, prototypes, our own demo</td><td><span class="tag on">shipping</span></td></tr>
-            <tr><td><b>C++</b> wrapper, <b>ROS 2</b> node</td><td>Industrial controllers; the standard robotics framework</td><td><span class="tag">planned</span></td></tr>
-            <tr><td><b>Headless pilot</b></td><td>Hands an existing operator application the same streams on localhost, unchanged</td><td><span class="tag">planned</span></td></tr>
-            <tr><td><b>Mobile</b> SDKs</td><td>Driving from a phone or tablet, and the route to iPhone and iPad</td><td><span class="tag">on demand</span></td></tr>
+            <tr><th scope="row">Video bitrate, at most</th><td>1.5 Mbps</td><td>3 Mbps</td><td>6 Mbps</td></tr>
+            <tr><th scope="row">Time held to keep motion smooth</th><td>50 ms</td><td>100 ms</td><td>150 ms</td></tr>
+            <tr><th scope="row">Spare data on a clean link</th><td>25 %</td><td>15 %</td><td>8 %</td></tr>
+            <tr><th scope="row">When a frame can't be repaired</th><td>Keep moving</td><td>Keep moving</td><td>Hold until it's clean</td></tr>
           </tbody>
         </table>
-      </div>
-    </div>
-  </section>
-
-  <!-- Use cases -->
-  <section id="uses">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">Use cases</p>
-        <h2>For machines that usually drive themselves.</h2>
-        <p class="lede">The hardest version of this problem: a vehicle that is autonomous most of the time, on networks nobody controls, where a human must be able to take over convincingly.</p>
-      </div>
-      <div class="grid-4">
-        <div class="card sunk"><span class="tag on">take over</span><h3>Operator takeover for autonomous vehicles</h3><p>A prototype leaves its comfort zone on a test route. A safety operator takes the wheel from the control room, then hands back. The takeover path is bought before the autonomy is trusted.</p></div>
-        <div class="card sunk"><span class="tag on">supervise</span><h3>Watch many, drive one</h3><p>A dispatcher watches a whole fleet from one dashboard and drops into the driver's seat of any vehicle on demand, while colleagues follow the same feed read-only.</p></div>
-        <div class="card sunk"><span class="tag on">operate</span><h3>ROVs and remote machinery</h3><p>Subsea and industrial ROVs piloted over a vessel's satellite uplink; steerable cameras on sites and towers. Our public demo is exactly this.</p></div>
-        <div class="card sunk"><span class="tag on">connect</span><h3>Extend your command and control system</h3><p>Your C2 stack already works on the vehicle's own network. Seyd carries its real-time topics across the internet unchanged, video on its own fast lane, and hands them to your software as if it were local.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Measured -->
-  <section id="measured">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">Measured</p>
-        <h2>Real links, real numbers, span stated.</h2>
-        <p class="lede">The demo above runs on the same stack as a customer robot. These figures are from field runs on it, and each says what it covers.</p>
-      </div>
-      <div class="grid-32">
-        <div class="tablewrap">
-          <table>
-            <thead><tr><th>Path</th><th style="width:16%">Round trip</th><th style="width:24%">Robot → browser<br>p50 / p95</th><th style="width:12%">Loss</th></tr></thead>
-            <tbody>
-              <tr><td>Wired LAN</td><td class="num">~1 ms</td><td class="num good">&lt;1 / 3 ms</td><td class="num">0%</td></tr>
-              <tr><td>Operator on a 4G hotspot,<br>robot on an office LAN</td><td class="num">21–44 ms</td><td class="num good">17 / 50 ms</td><td class="num">0–0.4%</td></tr>
-              <tr><td>Operator on a 4G hotspot,<br>robot behind a 4G router<span class="sub">two cellular hops, port mapped by UPnP</span></td><td class="num">51 ms</td><td class="num good">31 / 59 ms</td><td class="num">0%</td></tr>
-              <tr><td>Injected 5% packet loss</td><td class="num">—</td><td class="num good">99.3% frames complete</td><td class="num">5%</td></tr>
-            </tbody>
-          </table>
         </div>
-        <div class="col">
-          <div class="card sunk"><h3>What the span covers</h3><p>"Robot → browser" runs from the first byte leaving the robot's agent to the whole frame reassembled in the browser, measured on one clock. It excludes the camera's encoder and the presentation budget you set. Every number we quote says which span it covers.</p></div>
-          <div class="card sunk"><h3>How to judge it yourself</h3><p>Pick <code>seyd-demo</code> at the top. Drag the picture or use the arrow keys to look around, scroll to zoom, press <kbd>S</kbd> for live statistics. If someone else is driving, you watch until the seat is free.</p></div>
-        </div>
+        <p>These are ceilings. Every second Seyd measures the link, then adds spare data when it loses packets and asks for less video when it fills up.</p>
       </div>
-    </div>
-  </section>
+      <ul class="steps">
+        <li>
+          <div><h3>Let the link steer your encoder</h3><p>Seyd tells your encoder how much the link can carry right now, and asks for a fresh frame only when an operator needs one. You decide how to meet it.</p></div>
+          <figure><figcaption>Message to your encoder</figcaption><pre tabindex="0"><code>{"type": "video-config", "maxBitrateKbps": 2250,
+ "maxGopMs": 10000, "reason": "abr-down"}</code></pre></figure>
+        </li>
+        <li>
+          <div><h3>Switch streams without reconnecting</h3><p>Many cameras encode a large and a small picture at once. Seyd forwards the one that fits and changes over on a clean frame.</p></div>
+          <figure><figcaption>seydd.toml</figcaption><pre tabindex="0"><code>[[channel.layer]]
+name  = "low"
+input = "rtsp://192.168.1.20/sub"
 
-  <!-- Cloud & trust -->
-  <section id="cloud">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">Cloud and identity</p>
-        <h2>Three parties in every session. Only one is ours.</h2>
-        <p class="lede">Our cloud introduces robot and browser, decides who may connect to what, hands out short-lived passes, and records who had control when. Then it steps aside.</p>
-      </div>
-      <div class="grid-3">
-        <div class="card sunk"><h3>Robots keep working when sign-in is down</h3><p>A robot proves itself with a key it generated and never shares. A driving session is a five-minute pass signed by our key. Only a human sign-in touches an identity provider, so a fleet keeps running while that provider is out.</p></div>
-        <div class="card sunk"><h3>Permissions are the product</h3><p>No identity provider can say "Anna may drive robot 42 but only watch robot 7", so organisations, roles, grants and the audit log are ours, in Postgres. After any incident the first question is who had control at 14:32. We record it as a matter of course.</p></div>
-        <div class="card sunk"><h3>Portable by construction, in the EU today</h3><p>Plain containers on Postgres. The whole cloud runs from one <code>docker compose up</code> on a laptop or inside your own building, with no hyperscaler dependency in application code. The public service runs in Belgium, its database in Frankfurt. Console access is by invitation.</p></div>
-      </div>
-      <div class="grid-2" style="margin-top:40px">
-        <div class="card sunk"><h3>Software you can read</h3><p>Everything that runs on your hardware is open source: the engine, the daemon, every wrapper, the browser components. No held-back "smart part"; the value is the field-tuned system, not a withheld algorithm. Your engineers and auditors read every line inside your vehicle, and the protocol is public.</p></div>
-        <div class="card sunk"><h3>Why the model works</h3><p>Your video never crosses our servers on a direct session, so our cost does not grow with your usage. Per robot we see a 100-byte heartbeat every five seconds. The one thing with real marginal cost, the relay, is metered and priced separately, never a silent fallback.</p></div>
-      </div>
-    </div>
-  </section>
+[[channel.layer]]
+name  = "high"
+input = "rtsp://192.168.1.20/main"
+activate_above_kbps = 1800</code></pre></figure>
+        </li>
+        <li>
+          <div><h3>Make it part of your product</h3><p>Your backend decides which of your users may drive or watch, and gives each one a short-lived pass. One person drives, others watch, and every pass is logged.</p></div>
+          <figure><figcaption>From your backend</figcaption><pre tabindex="0"><code>POST /api/v1/session-tokens
+Authorization: Bearer seyd_live_…
 
-  <!-- Model -->
-  <section id="model">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">Pricing</p>
-        <h2>Open-source SDKs. A service that costs almost nothing to run.</h2>
-      </div>
-      <div class="grid-4">
-        <div class="card sunk"><span class="tag on">free</span><h3>Start on your own robot</h3><p>Open-source SDKs and our hosted service, free for your first robots. Evaluate on your hardware, on your network.</p></div>
-        <div class="card sunk"><span class="tag">fleet</span><h3>Per-robot subscription</h3><p>Fleet console, accounts and access control, reachability before you connect, audit history, priority support.</p></div>
-        <div class="card sunk"><span class="tag">enterprise</span><h3>Run it on your own infrastructure</h3><p>The service as a self-hosted product for on-premise and classified environments, with single sign-on, audit trails and integration support.</p></div>
-        <div class="card sunk"><span class="tag warn">relay add-on</span><h3>Metered, for locked-down networks</h3><p>For sites that permit nothing in. Priced separately because it is the one thing with real marginal cost. Shown on every screen, taken only after the direct race fails.</p></div>
-      </div>
-    </div>
-  </section>
+{"robot_id": "my-robot", "scope": "observe", "for": "user-42"}</code></pre></figure>
+        </li>
+        <li>
+          <div><h3>Grow the fleet, or bring it in-house</h3><p>Register each robot once with a one-time token. Direct sessions put no video load on a central server, and you can run the Seyd cloud on your own servers under a commercial licence.</p></div>
+          <figure><figcaption>On a new robot</figcaption><pre tabindex="0"><code>SEYD_ENROLMENT_TOKEN=seyd_enr_… \
+  seydd --config seydd.toml</code></pre></figure>
+        </li>
+      </ul>
+    </section>
 
-  <!-- Roadmap -->
-  <section id="roadmap">
-    <div class="wrap">
-      <div class="section-head">
-        <p class="eyebrow accent">Roadmap</p>
-        <h2>Built and field-proven. Ordered by what a first customer needs.</h2>
+    <section id="direct" class="band">
+      <div class="wrap">
+        <div class="head">
+          <h2>Point to point is what makes it work</h2>
+          <p>The Seyd cloud introduces your robot and your app, checks permission, and steps aside. The data goes straight between them.</p>
+        </div>
+        <div class="reasons">
+          <div><h3>Secure</h3><p>Every connection needs a short-lived pass for that robot. A direct session is encrypted from the robot to your app, so your video and data never reach our servers.</p></div>
+          <div><h3>Affordable</h3><p>Streaming through a media server means paying for every gigabyte. On a direct session there is no server in the middle to pay for.</p></div>
+          <div><h3>Responsive</h3><p>Data takes the shortest route available, instead of a detour through a data centre. That shortens both halves of the loop: the picture out and the command back.</p></div>
+        </div>
+        <p class="aside">Some networks block direct connections. Seyd tells you what to change, and a relay can carry the session in the meantime. Relayed sessions pass through our servers and are always marked.</p>
       </div>
-      <div class="grid-3 road">
-        <div>
-          <span class="tag on">working today</span>
-          <ul class="points">
-            <li>Rust engine: framing, Reed-Solomon repair, closed-loop rate control, simulcast stream selection, keyframes on demand</li>
-            <li>Direct QUIC to the browser, verified against real Chrome; reachability probed from the cloud before anyone connects</li>
-            <li>The daemon, the C ABI, the Python SDK and the web components, with developer docs generated from the code</li>
-            <li>Accounts, organisations, roles, robot grants and the audit log; the console, invite-only, on the deployed cloud in the EU</li>
-            <li>The relay as a shown, metered last resort</li>
-            <li>An always-on demo camera anyone can drive</li>
-          </ul>
-        </div>
-        <div>
-          <span class="tag">next</span>
-          <ul class="points">
-            <li>C++ and ROS 2 wrappers over the same engine</li>
-            <li>ARM builds for Jetson and Raspberry Pi, and Python wheels that bundle the engine</li>
-            <li>Presence in Redis so the cloud scales past one instance and survives a deploy without robots blinking offline</li>
-            <li>A headless pilot that hands an existing operator application the same streams on localhost</li>
-          </ul>
-        </div>
-        <div>
-          <span class="tag">then</span>
-          <ul class="points">
-            <li>A fast relay tier that forwards QUIC from its own address, for sites that will never allow a direct path</li>
-            <li>Sub-frame pipelining and cellular-tuned defaults measured on real 5G</li>
-            <li>The self-hosted build packaged for on-premise and classified sites</li>
-            <li>Native iOS, Android and Flutter SDKs when a customer needs them. Apple's browsers cannot open the direct path, so iPhone and iPad need an app</li>
-          </ul>
-        </div>
+    </section>
+
+    <section class="wrap close">
+      <div>
+        <h2>Put your first robot online</h2>
+        <p id="demo-status" hidden></p>
       </div>
-    </div>
-  </section>
+      <div><p>Seyd is in early access and still growing into parts of this page. The docs show what runs today.</p>
+      <a class="button primary" href="./docs/start/quickstart/">Start with the quickstart</a></div>
+    </section>
+  </main>
 
   <footer class="wrap">
-    <span>Seyd · seyd.io · teleoperation connectivity for robots and autonomous vehicles</span>
-    <a href="./docs/">Docs</a>
-    <a href="./console/">Console</a>
-    <span>Early access: the cloud is invite-only, and the demo robot is deliberately public.</span>
+    <a class="wordmark" href="./"><i></i>Seyd</a>
+    <nav aria-label="Footer"><a href="./docs/">Docs</a><a href="https://github.com/seyd-io/seyd">GitHub</a><a href="./console/">Sign in</a></nav>
     <span id="theme-switch"></span>
   </footer>
   <script type="module" src="./src/landing.ts"></script>

@@ -21,7 +21,7 @@ With them travels a `NatReport` (`ipv4.nat` cone / symmetric / unknown,
 `ipv4.cgnat`, `ipv6`, `portmap` result, a `hint` of `likely` / `lan-only` /
 `none`). On every announce the cloud's prober makes one real QUIC dial per
 public candidate and folds the result in (`candidates[].ok`,
-`ipv6.inbound_ok`), so the console and the landing page show the outlook
+`ipv6.inbound_ok`), so the console shows the outlook
 before any pilot tries. `seydd`'s startup log (`candidate …`, `nat_report`)
 says the same on the robot.
 

@@ -4,6 +4,12 @@
 
 The repo is a working proof of concept — Python/aioquic agent, vanilla-JS browser pilot, Node signaling server on Cloud Run — and it has proven the hard claims: single encode chain, no jitter buffer, WebTransport P2P over the public internet, RS-FEC at 99.3% delivery under 5% loss, QoS profiles across the DARC/publisher boundary, and a real Hikvision PTZ demo. The concept is validated; the Python code is not hardened further.
 
+**The product promise (owner, 2026-12-28):** Seyd is the fast way to publish an
+embedded network system, such as a ROS 2 robot or a camera behind a DDS command
+and control system, over the public internet. It is easy for a developer to
+start with, scales with their needs, and is secure and affordable because it is
+point to point. Not all of it is built; the work is to close the gap.
+
 The goal is **remote control as a service**: an agent SDK (embeddable library + LAN daemon + ROS 2), a web pilot SDK, a signaling cloud with login, discovery and fleet view, connection-quality hooks with automatic rate scaling inside a customer-set QoS ceiling, a landing page with demo requests, and the public demo running on the new stack.
 
 **Fixed decisions (owner, 2026-08-28):**
@@ -181,19 +187,23 @@ Agent `NatReport` in `announce` (refreshed on network change): ipv4 `{local, pub
 | cert / token mismatch | Stale robot cert or token; reconnect. |
 
 ### 2.7 Landing page and public demo
-**As built (2026-09-19): the landing page is `web/demo/index.html`**, served at
-`/` by seyd-signal together with the pilot page and the console. It is the
-demo page grown into a landing page: the hero carries the live robot list
-(the demo is the proof), and the sections below it are the pitch deck and the
-*Inside the Seyd Engine / Cloud* walkthroughs condensed for a visitor — the
-problem, how it works, the latency stack, loss handling, reachability and the
-relay as the shown last resort, integration (the real `seydd.toml` and
-`<seyd-video>` shapes), use cases, the measured field numbers with the span
-each covers, cloud and identity, the tiers without prices, and the ordered
-roadmap. Layout only in the page; tokens and components from `@seyd/theme`
-(docs/design.md); no request-a-demo form yet because there is no endpoint or
-mailbox for it. Every number on the page must be re-measured when the code it
-describes changes (CLAUDE.md), and the roadmap column must move with PLAN.md.
+**As built (rewritten 2026-12-28): the landing page is `web/demo/index.html`**,
+served at `/` by seyd-signal together with the pilot page and the console. It
+gets the product idea (Context, above) across to an engineer who has a robot
+network to publish: a scene of the video-operator-control loop; why Seyd treats
+video differently from a VPN or a general relay; what gets published from a
+camera, ROS 2 or DDS system; every way in, on the robot and in the app; how the
+same setup grows into QoS profiles, encoder control, simulcast, own login and
+fleets; and why point to point.
+
+**The page shows the whole idea, not the build status** (owner, 2026-12-28).
+It carries no "planned" labels; one line in the closing section says Seyd is in
+early access and that the docs show what runs today. Whatever the page shows
+ahead of the code must have an item in Milestone E, and the docs and the
+integration skill stay strictly factual. There is no contact address on it yet
+(owner, 2026-12-29); add one before the page is made findable. Three things
+stay off the page until they exist: a latency number (docs/latency-sources.md §0), prices, and
+customer or field claims.
 
 Still planned, when a customer or a launch pulls it: a separate `web/site`
 (Astro, static; same container pattern as the console so it moves with
@@ -456,6 +466,75 @@ flights:
     has — are the session recording of item 22 made useful to a customer.
 
 ---
+
+### Milestone E — make the landing page literally true (2026-12-28)
+The landing page (§2.7) shows the whole idea. This is the ordered work that
+closes the distance, written from a read of the code and docs on 2026-12-28.
+The order follows what blocks what: a ROS 2 or DDS bridge is not honest before
+messages can be larger than a packet, and nobody gets a "fast start" that
+begins with compiling Rust.
+
+31. **Messages of any size, and messages that must arrive.** A sensor or
+    command message has to fit one datagram, and the `reliable` option is
+    accepted but has no effect. Split and reassemble larger messages, and
+    carry must-arrive messages on a QUIC stream of their own so they never
+    hold up video. Wire format, so **ADR first**. *Done when* a 1 MB map and a
+    must-arrive mode switch both cross a 5 % loss link while a video stream's
+    frame interval stays unchanged, from every SDK.
+32. **Install in one line.** Pulls the packaging half of item 17 forward:
+    `seydd` binaries, `.deb` and a container image, Python wheels, `@seyd/core`
+    and `@seyd/web` on npm, a prebuilt `libseyd` with its header, the crate on
+    crates.io, all built and signed by CI from a tag. *Done when* the
+    quickstart, followed on a clean Raspberry Pi and a clean laptop with no
+    compiler, reaches live video, and the time it took is written down.
+33. **One set of settings in every form factor.** Add to the C ABI and Python:
+    enrolment with a one-time token, `max_bitrate_kbps`, `relay`,
+    `recovery_ladder`; add simulcast layers to Python. Extend the ABI without
+    breaking version 1 (ADR 0004). *Done when* a test lists `seydd.toml`'s
+    agent and channel keys and fails for one that C or Python cannot set.
+34. **The ROS 2 node** (first half of item 19; needs 31). `seyd_ros` on
+    Humble and Jazzy: a parameter file names the video topic, topics to
+    publish and topics an operator may write; QoS durability and reliability
+    map to item 31's two message kinds; publishes connection state and stops
+    accepted command topics when the driver leaves. Encoded video in, no
+    transcoding; raw image topics need an encoder node, documented with a
+    working launch file. *Done when* a stock simulated robot is driven from a
+    browser with a launch file and no code. Settle the parameter format here
+    and make the landing page's sample match it.
+35. **Several cameras properly.** Share one bitrate budget between a robot's
+    video channels, with a priority per channel (today each controller is
+    handed the full profile ceiling), and keep repair rates per channel. In the
+    browser: choose a channel on `<seyd-video>`, and show several from one
+    session. Public API, so ADR. *Done when* two cameras on a 2 Mbps link both
+    stay live and the prioritised one degrades last.
+36. **Measure camera to screen.** Build the rig in docs/latency-sources.md §0
+    and publish method and result for each profile, beside a WireGuard and a
+    TCP tunnel on the same link. *Done when* the lanes picture on the landing
+    page can be replaced or backed by a recording of the real thing.
+37. **An operator side outside the browser** (item 20, Archetype B). A native
+    operator client that hands video, sensors and commands to local UDP/RTP, so
+    an existing control system reaches the robot without knowing about Seyd.
+    *Done when* an existing desktop tool drives a robot on another network
+    unchanged.
+38. **The DDS adapter** (needs 31; follows the shape 34 settles). Named topics
+    from a DDS domain, types passed through as bytes, on an open
+    implementation (choose in an ADR; the licence must pass `deny.toml`).
+    *Done when* two DDS domains on separate networks exchange a chosen set of
+    topics, with 37 on the operator side.
+39. **C++ comfort** (second half of item 19). A header-only wrapper over
+    `seyd.h` with ownership and callbacks as C++ expects. C++ works through the
+    C header today, so this is convenience, not a blocker.
+40. **A cloud a fleet can lean on.** Item 23 as written, then more than one
+    signal server instance on shared presence. *Done when* a deploy under a
+    hundred simulated robots ends no session and refuses no new one.
+41. **Safe hand-over.** An observer can ask for the wheel and is promoted when
+    the driver leaves (with item 25); a command channel can declare how long
+    silence may last before the agent tells the robot to stop, instead of every
+    integrator writing that timer. *Done when* pulling the operator's network
+    cable stops the example robot with no code in the example.
+
+Start with 31 and 32: they are independent of each other, and everything a
+new user meets first depends on one of them.
 
 ## Verification
 

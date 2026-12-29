@@ -1,5 +1,5 @@
 {
-  "_comment": "Example prompts for a coding agent with the Seyd skill installed. Rendered by the landing page and the docs (mountPromptDeck in @seyd/theme). Keep each one a single sentence or two a person would actually type.",
+  "_comment": "Example prompts for a coding agent with the Seyd skill installed. Rendered by the docs (mountPromptDeck in @seyd/theme). Keep each one a single sentence or two a person would actually type.",
   "prompts": [
     {
       "label": "Get to know Seyd",

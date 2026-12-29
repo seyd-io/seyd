@@ -62,7 +62,7 @@ mostly about what the robot's startup lines say (`candidate …`, `NAT type`,
    * `not globally reachable — double NAT or CGNAT` and no `srflx`/`host6`,
      or `NAT type: Symmetric` → expect **no direct path**.
 3. From the hotspot laptop open the pilot page. Note path, first-frame time,
-   and whether the landing page's `p2p …` hint matched the outcome. If it
+   and whether the console's reachability hint matched the outcome. If it
    fails, check that the `<seyd-connect-error>` diagnosis matches the robot's
    own lines.
 4. If it connects, drive for a few minutes and record (`--record 600`, as in
@@ -135,7 +135,7 @@ mostly about what the robot's startup lines say (`candidate …`, `NAT type`,
 
 * True loss and its burstiness on a real cellular path decide the FEC
   defaults per profile and the first ABR trace fixtures (PLAN.md §1.3, §1.7).
-* RTT/g2g on `srflx` vs `host` sets the numbers on the landing page.
+* RTT/g2g on `srflx` vs `host` sets the numbers we may quote.
 * Runs B and C decide how loudly the product must say "you need IPv6 or a port
   mapping" — and whether the native pilot agent with direction-agnostic QUIC
   (PLAN.md §2.2) moves up the list.
