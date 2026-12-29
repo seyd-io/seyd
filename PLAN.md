@@ -474,17 +474,6 @@ The order follows what blocks what: a ROS 2 or DDS bridge is not honest before
 messages can be larger than a packet, and nobody gets a "fast start" that
 begins with compiling Rust.
 
-| The page says | Today | Closed by |
-|---|---|---|
-| Fast to start, in a config file or a few lines | Every form factor is built from source | 32, 33 |
-| Name your ROS 2 topics and they are published | A ROS 2 robot writes its own bridge to UDP or the Python SDK | 31, 34 |
-| The same for a DDS system | No adapter | 31, 38 |
-| Every option runs the same core, change your mind later | Protocol yes; Python and C lack some settings the daemon has | 33 |
-| Several cameras, one connection | The agent sends them; the browser player shows the first, and each camera is given the whole bitrate | 35 |
-| Your own interface, your own control system | Browser only, Chromium only | 37, then 21 |
-| Grow the fleet | One signal server instance; a deploy interrupts new sessions | 23, 40 |
-| Quick reactions | Every stage is reasoned about, camera to screen has not been measured | 36 |
-
 31. **Messages of any size, and messages that must arrive.** A sensor or
     command message has to fit one datagram, and the `reliable` option is
     accepted but has no effect. Split and reassemble larger messages, and
