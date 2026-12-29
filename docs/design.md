@@ -14,8 +14,7 @@ code. If a surface disagrees with this page, the surface is wrong.
   numbers around it. Everything we draw exists to frame that; nothing competes
   with it. Flat surfaces, one-pixel rules, no shadows, no gradients.
 - **Colour means something.** Four hues, each with one meaning (section 3).
-  A green dot always means the same thing in the console, on the landing page
-  and in the HUD. Decorative colour is not used.
+  A green dot always means the same thing in the console and in the HUD. Decorative colour is not used.
 - **Honest by design.** The system exists to make state legible: online or
   offline, direct or relayed, driver or observer. A relayed session is amber
   everywhere it appears (ADR 0010); a degraded picture is red-bordered. We
@@ -171,20 +170,19 @@ do not restyle these.
   sunken mono line where example prompts for a coding agent are typed out
   one after another behind a `›`, with a blinking caret, a copy button once
   a prompt is complete, and a row of small chip buttons (one per prompt,
-  `aria-pressed` on the current one) to jump to one. The typing is the only
-  animation in the system and it is decorative, so `prefers-reduced-motion`
+  `aria-pressed` on the current one) to jump to one. The typing is
+  decorative, so `prefers-reduced-motion`
   removes it: the prompt appears whole and the caret does not blink. Used on
-  the landing page's integration section and the docs' *Integrate with a
-  coding agent* page; the prompts are `skills/seyd/prompts.json`, one file
-  for both.
+  the docs' *Integrate with a coding agent* page; the prompts are
+  `skills/seyd/prompts.json`.
 
 ## 6. Surfaces
 
 | Surface | Where | Notes |
 |---|---|---|
-| Landing page | `web/demo/index.html` | The public landing page: a sticky masthead with section links, a hero with the live robot list in a surface card, then long-form sections (each an eyebrow, a display heading and a lede) separated by 1px rules, with figures in a bordered surface frame and sunken cards for asides. The two charts use only the meaning colours: accent for Seyd, amber for what Seyd removes or relays, muted for shared steps. |
+| Landing page | `web/demo/index.html`, `src/landing.css`, `src/loop-scene.ts`, `src/video-lanes.ts` | The public page for an engineer with a robot network to publish. It opens dark in both themes, like video, on the scrim tokens: a calm Three.js scene of a remote operation (the operator's screen in the foreground showing a live render of what an ROV sees; far to its left the research ship and the ROV; between them the public internet as a faint, still web of points, and one lit route through it with light running both ways and no server on it), then two framed lanes, each with its name, state and explanation in its own frame, showing why video is not just data; only Seyd's lane is green. The rest follows the theme: the publish board, the ways in (tabs with real code for each form factor), the controls behind the defaults (QoS table, encoder, simulcast, own login, fleet), and why point to point. The page shows the whole idea without status labels; PLAN.md §2.7 says why and Milestone E tracks the distance. Both animations are labelled or described as illustrations, pause off screen, and stand still under `prefers-reduced-motion`; the text is complete without WebGL. The gradients inside the scene (sky, sea, lamplight) are picture, not chrome, so section 1 does not apply to them. |
 | Pilot page | `web/demo/pilot/index.html` | Header and footer follow the theme; `main` is black and everything on it uses the scrim. |
-| Developer docs | `web/docs` | Starlight, with every `--sl-*` variable pointed at a `--seyd-*` token in `src/styles/seyd.css`; the wordmark as the site title; figures in the same bordered frame as the landing page. |
+| Developer docs | `web/docs` | Starlight, with every `--sl-*` variable pointed at a `--seyd-*` token in `src/styles/seyd.css`; the wordmark as the site title; figures in a bordered surface frame. |
 | Console | `web/console` (in `seyd-cloud`) | Surface nav with accent-tinted active item; ground content area; mono section headings. |
 | SDK overlays | `sdks/js/web` | `<seyd-video>`, `<seyd-hud>`, `<seyd-connect-error>` read `--seyd-*` from the host page with fallbacks equal to the dark values, so they look the same inside a customer page that never heard of the theme. |
 | Presentations | published artifacts | Copy the two palettes verbatim (short names such as `--accent` are fine there) and the three faces from Google Fonts; slides use the sunken card, mono eyebrow, and the accent/amber meanings unchanged. |

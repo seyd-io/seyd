@@ -1,89 +1,75 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
-// Landing page (marketing sections are static HTML): live list of robots from the signal server's console presence
-// feed (docs/protocol/signal-v2.md), with a REST fallback. Old links of the
-// form /?robot=<id> are forwarded to the pilot page.
-import { mountPromptDeck, mountThemeSwitch } from '@seyd/theme';
-import promptsFile from '../../../skills/seyd/prompts.json';
+// Landing page: the hero scene, the two video lanes, the tabs
+// and one line saying whether the public demo camera is free. The text is
+// complete without any of them. Old links of the form /?robot=<id> are forwarded to the pilot page.
+import { mountThemeSwitch } from '@seyd/theme';
+import { mountVideoLanes } from './video-lanes';
 
+const DEMO_ROBOT = 'seyd-demo';
 const params = new URLSearchParams(location.search);
-if (params.get('robot')) {
-  location.replace(`./pilot/${location.search}`);
-}
+if (params.get('robot')) location.replace(`./pilot/${location.search}`);
 
-const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-const SIGNAL_URL = params.get('signal') ||
-  (location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? 'ws://localhost:8080/ws' : `${wsProto}://${location.host}/ws`);
-const signalHttp = SIGNAL_URL.replace(/^ws/, 'http').replace(/\/ws$/, '');
-const listEl = document.getElementById('robot-list')!;
-const signalText = document.getElementById('signal-text')!;
-const signalDot = document.getElementById('signal-dot')!;
 mountThemeSwitch(document.getElementById('theme-switch')!);
-// The integration section's prompt deck: the same prompts the docs show, from the skill folder.
-mountPromptDeck(document.getElementById('prompt-deck')!, promptsFile.prompts);
 
-function signal(text: string, state: 'on' | 'warn' | 'stop' | ''): void {
-  signalText.textContent = text;
-  signalDot.className = `dot ${state}`;
+const el = (id: string): HTMLElement => document.getElementById(id)!;
+mountVideoLanes(
+  { canvas: el('lane-tunnel') as HTMLCanvasElement, state: el('s-tunnel') },
+  { canvas: el('lane-seyd') as HTMLCanvasElement, state: el('s-seyd') },
+);
+// Three.js is most of the page's weight, so it loads after the text is up.
+// Without WebGL the hero is its text on the dark ground.
+void import('./loop-scene')
+  .then((m) => m.mountLoopScene(el('stage'), { operator: el('l-operator'), network: el('l-network'), link: el('l-link'), ship: el('l-ship'), rov: el('l-rov') }))
+  .catch((e) => console.warn('hero scene unavailable:', e));
+
+// ── the demo camera's state, from the public robot list ──────────────────
+const local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+const signalUrl = params.get('signal') ?? (local ? 'ws://localhost:8080/ws' : null);
+const api = signalUrl ? signalUrl.replace(/^ws/, 'http').replace(/\/ws$/, '') : '';
+if (params.get('signal')) {
+  const link = document.getElementById('demo-link') as HTMLAnchorElement;
+  link.href += `&signal=${encodeURIComponent(params.get('signal')!)}`;
 }
 
-interface SessionInfo { session_id: string; role: string; subject: string }
-interface Robot {
-  robot_id: string; online: boolean; channels?: { id: number; kind: string; name: string; codec: string }[];
-  p2p_hint?: string | null; sessions?: SessionInfo[]; status?: unknown; last_seen?: string | null;
-}
+interface Robot { robot_id: string; online: boolean; sessions?: { role: string }[] }
 
-let ws: WebSocket | null = null;
-let retry = 2000;
-
-function connect(): void {
-  ws = new WebSocket(SIGNAL_URL);
-  ws.onopen = () => {
-    retry = 2000;
-    signal('live', 'on');
-    ws!.send(JSON.stringify({ type: 'auth', v: 2, role: 'console' }));
-  };
-  ws.onmessage = (e) => {
-    const m = JSON.parse(e.data as string);
-    if (m.type === 'auth-ok') ws!.send(JSON.stringify({ type: 'subscribe-presence' }));
-    else if (m.type === 'presence') render(m.robots as Robot[]);
-    else if (m.type === 'denied') { signal(`denied: ${m.reason}`, 'stop'); fallback(); }
-  };
-  ws.onclose = () => { signal('reconnecting…', 'warn'); setTimeout(connect, retry); retry = Math.min(retry * 2, 15000); };
-  ws.onerror = () => { signal('error', 'stop'); fallback(); };
-}
-
-async function fallback(): Promise<void> {
+async function showDemoState(): Promise<void> {
   try {
-    const r = await fetch(`${signalHttp}/api/v1/robots`);
-    if (r.ok) render(((await r.json()) as { robots: Robot[] }).robots);
-  } catch { /* the WebSocket retry will try again */ }
+    const r = await fetch(`${api}/api/v1/robots`);
+    if (!r.ok) return;
+    const robot = ((await r.json()) as { robots: Robot[] }).robots.find((x) => x.robot_id === DEMO_ROBOT);
+    const driven = robot?.sessions?.some((s) => s.role === 'driver');
+    const line = document.getElementById('demo-status')!;
+    line.hidden = false;
+    line.textContent = !robot?.online
+      ? 'The demo camera is offline right now.'
+      : driven ? 'Someone is steering the demo camera now, but you can watch.' : 'The demo camera is online and free to steer.';
+  } catch { /* no line, rather than a wrong one */ }
 }
+void showDemoState();
+setInterval(() => { if (!document.hidden) void showDemoState(); }, 30_000);
 
-function esc(s: unknown): string {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+// ── tabs (click, arrow keys, Home and End), one set per tablist ─────────
+for (const list of document.querySelectorAll('[role="tablist"]')) {
+  const tabs = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const select = (tab: HTMLButtonElement): void => {
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')!)!.hidden = !on;
+    }
+  };
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', (e) => {
+      const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      const next = tabs[(to + tabs.length) % tabs.length];
+      select(next);
+      next.focus();
+    });
+  });
 }
-
-function render(robots: Robot[]): void {
-  if (!robots.length) { listEl.innerHTML = '<div class="empty">No robot is online right now. The demo camera comes and goes; check back shortly.</div>'; return; }
-  const sorted = [...robots].sort((a, b) => Number(b.online) - Number(a.online) || a.robot_id.localeCompare(b.robot_id));
-  listEl.innerHTML = sorted.map((r) => {
-    const sessions = r.sessions ?? [];
-    const driver = sessions.find((s) => s.role === 'driver');
-    const observers = sessions.filter((s) => s.role === 'observer').length;
-    // Dot semantics (docs/design.md): accent = available, amber = in use, line = offline.
-    const dot = !r.online ? 'off' : driver ? 'warn' : 'on';
-    const kinds = (r.channels ?? []).map((c) => `${c.kind}:${c.name}`).join(' · ');
-    const status = !r.online
-      ? `offline${r.last_seen ? ' · last seen ' + new Date(r.last_seen).toLocaleTimeString() : ''}`
-      : `${driver ? 'driver: ' + esc(driver.subject) : 'available'}${observers ? ` · ${observers} observer${observers > 1 ? 's' : ''}` : ''} · p2p ${esc(r.p2p_hint ?? '?')}`;
-    const href = `./pilot/?robot=${encodeURIComponent(r.robot_id)}${params.get('signal') ? '&signal=' + encodeURIComponent(SIGNAL_URL) : ''}`;
-    return `<div class="robot-item">
-      <div class="robot-left"><span class="dot ${dot}"></span>
-        <div class="robot-meta"><div class="robot-id">${esc(r.robot_id)}</div><div class="robot-status">${status}</div><div class="robot-status mono">${esc(kinds)}</div></div></div>
-      <a class="button small ${r.online ? (driver ? '' : 'primary') : 'disabled'}" href="${href}">${driver ? 'Observe →' : 'Connect →'}</a>
-    </div>`;
-  }).join('');
-}
-
-connect();

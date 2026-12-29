@@ -148,7 +148,7 @@ The vehicle's onboard system detects a situation it cannot handle and signals th
 ### 4. Fleet Monitoring
 An operator views a dashboard of all active vehicles — location, health, stream thumbnails — without necessarily being connected to any single vehicle in detail.
 
-- **Key requirement:** Lightweight presence/telemetry channel (not full video for all vehicles simultaneously). The deployed landing page's live robot list is the first slice of this, fed by the same presence stream.
+- **Key requirement:** Lightweight presence/telemetry channel (not full video for all vehicles simultaneously). The console's fleet list is the first slice of this, fed by the same presence stream.
 
 ### 5. Multi-Vehicle Takeover
 A single operator is connected to more than one vehicle at once, switching focus between them.
@@ -198,7 +198,7 @@ A single operator is connected to more than one vehicle at once, switching focus
 #### Seyd cloud (signaling & registry)
 - **Signaling server** (`cloud/api`, signal protocol v2 — docs/protocol/signal-v2.md): brokers connection setup without touching media; assigns driver/observer roles; forwards NAT-punch requests; ends sessions whose P2P attempt failed so slots free immediately.
 - **Robot identity:** Ed25519 key pair generated on the robot at first run; challenge-response authentication on every connection. Dev mode enrols unknown robots on first sight (TOFU); production enrolment tokens are planned.
-- **Presence:** robots heartbeat every 5 s; the landing page shows the live fleet.
+- **Presence:** robots heartbeat every 5 s; the console shows the live fleet, and the landing page says whether the demo camera is free.
 - **Auth service** (planned): OIDC login, orgs/RBAC in Postgres, short-lived ES256 session tokens minted by Seyd and verified *by the robot* before any media or command flows (the robot half is built: ADR 0012).
 - **Relay (ADR 0010):** a WebSocket relay on the signal server, attached only after the direct race fails and only for robots that announce `relay`. The session is labelled `relay` end to end; the diagnosis of the direct failure stays on screen. The fast QUIC-forwarding relay tier is still future work.
 
@@ -639,8 +639,8 @@ records it and its still-valid measurements.
   duplicate-session guards), `@seyd/web` custom elements with role badge and
   per-class connect-error guidance, `web/demo` pilot page with PTZ controls.
 - Cloud (`cloud/api` in the private `seyd-cloud` repository, signal v2) on Cloud Run `europe-west1`, project
-  `seydio`: `https://seyd-signal-flj7s44j4a-ew.a.run.app` — landing page with
-  the live robot list at `/`, pilot at `/pilot/`, dev-mode auth (TOFU robot
+  `seydio`: `https://seyd-signal-flj7s44j4a-ew.a.run.app` — landing page
+  at `/`, pilot at `/pilot/`, dev-mode auth (TOFU robot
   enrolment, anonymous pilots), in-memory presence. Deploy:
   `GCLOUD_PROJECT=seydio bash cloud/api/deploy.sh`; `cloud/docker-compose.yml`
   is the portability proof.
