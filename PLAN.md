@@ -197,11 +197,12 @@ same setup grows into QoS profiles, encoder control, simulcast, own login and
 fleets; and why point to point.
 
 **The page shows the whole idea, not the build status** (owner, 2026-12-28).
-It carries no "planned" labels; one line by the contact link says Seyd is in
+It carries no "planned" labels; one line in the closing section says Seyd is in
 early access and that the docs show what runs today. Whatever the page shows
 ahead of the code must have an item in Milestone E, and the docs and the
-integration skill stay strictly factual. Three things stay off the page until
-they exist: a latency number (docs/latency-sources.md §0), prices, and
+integration skill stay strictly factual. There is no contact address on it yet
+(owner, 2026-12-29); add one before the page is made findable. Three things
+stay off the page until they exist: a latency number (docs/latency-sources.md §0), prices, and
 customer or field claims.
 
 Still planned, when a customer or a launch pulls it: a separate `web/site`
