@@ -1,7 +1,6 @@
 # ADR 0013 — Messages of any size, and messages that must arrive
 
-**Status:** proposed 2026-12-30. Nothing here is built. The questions at the
-end are for the owner before it is accepted.
+**Status:** accepted 2026-12-30. Being built, in the order at the end.
 
 ## Context
 
@@ -190,13 +189,14 @@ video running:
 4. `retain`, `max_age_ms`, and the TCP input and output in `seydd`.
 5. C, Python, docs and the integration skill, then the five checks above.
 
-## Questions for the owner
+## Settled with the owner (2026-12-30)
 
-1. **Is 20 % the right share?** It favours video. A robot that mostly sends maps
-   or point clouds would raise it.
-2. **Should a late command be dropped by default?** The proposal is yes, after
-   2 s on `every` channels. The other choice is to deliver it and let the robot
-   decide.
-3. **Should undelivered commands die with the session?** The proposal is yes,
-   for safety. It means a mode switch pressed during a dropout must be pressed
-   again.
+1. Messages may use 20 % of the bitrate ceiling by default.
+2. A command on an `every` channel that is more than 2 s old on arrival is
+   dropped by default.
+3. Undelivered commands die with the session.
+
+Left for later: a **deadline** on the receiving end, so a developer can act when
+a periodic message stops coming. It is a different question from `max_age_ms`
+(this message is too old) and the gap event (messages were skipped): nothing
+arrives, so nothing here fires. PLAN.md item 42.
