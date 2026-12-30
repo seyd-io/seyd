@@ -553,14 +553,14 @@ begins with compiling Rust.
     messages return, on a session that is otherwise up.
 
 43. **WebRTC as a second transport** (owner, 2026-12-30: a transport of our own
-    has no value in itself). ADR 0014, proposed. First a comparison: the same
-    encoded frames over Seyd and over WebRTC to the same browser, with loss,
-    long round trips and a link that narrows. Then decide which comes first, on
-    the rule in the ADR. *Done when* the comparison is published with its method,
+    has no value in itself). ADR 0014, proposed. The comparison is done
+    (`tools/transport-compare`): ours is better at scattered loss, WebRTC on a
+    link narrower than the video, and neither at loss in bursts. Next: decide
+    which comes first, on the rule in the ADR. *Done when* the comparison is published with its method,
     and, if WebRTC goes in, a robot behind a port-restricted router is driven
     directly from a browser and from an iPhone.
 
-Start with 32 and the comparison in 43: everything a new user meets first
+Start with 32 and the decision in 43: everything a new user meets first
 depends on the one, and the other decides how much more work our own video
 handling should get.
 

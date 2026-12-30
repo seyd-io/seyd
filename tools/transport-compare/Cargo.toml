@@ -1,0 +1,26 @@
+# Copyright 2026 Anton Gravestam
+# SPDX-License-Identifier: Apache-2.0
+#
+# A measuring tool, not part of Seyd: outside the workspace, so that its
+# encoder and WebRTC library are not dependencies of anything we ship.
+[package]
+name = "transport-compare"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+seyd-core = { path = "../../packages/seyd-core" }
+str0m = "0.26"
+openh264 = "0.9"
+openh264-sys2 = "0.9"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+serde_json = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+debug = 1
+
+[workspace]

@@ -39,7 +39,7 @@ the plan; follow it.
   gets in: only sessions its cloud announced, with a token it verified itself), 0013 (messages of any size, and messages that
   must arrive: datagrams for small `latest` ones, budgeted QUIC streams for the
   rest), 0014 (proposed: WebRTC as a
-  second transport, after a measured comparison). Add one for every
+  second transport; the measured comparison is in it). Add one for every
   decision of that weight; never change a wire format or public API without one.
 - **SPEC.md** — product specification: vision, use cases, architecture,
   the no-transcoding principle, latency reality, technology choices. Written
@@ -219,7 +219,7 @@ seyd/
 ├── demo-start.sh              # find the camera, then start the camera demo robot and wait for it online
 ├── demo-seyd.sh               # start the camera demo robot
 ├── demo-tello.sh              # start the Tello drone demo robot (--fake: simulated drone on localhost)
-└── tools/                     # harnesses: seyd-smoke.py, cdp.py, latency-ab.py + link-shaper.py + keyframe-probe.py, fec-vectors.py + fec-reference/, find-camera.py, setup-machine.sh
+└── tools/                     # harnesses: seyd-smoke.py, cdp.py, latency-ab.py + link-shaper.py + keyframe-probe.py, fec-vectors.py + fec-reference/, find-camera.py, setup-machine.sh, transport-compare/ (Seyd against WebRTC on one picture and link, ADR 0014; a crate outside the workspace)
     └── docs/                  # the docs generators: gen-c-reference.py, gen-python-reference.py, gen-seydd-config.py, gen-qos-profiles.py, check-networking.py, gen-skill.py
 ```
 

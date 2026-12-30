@@ -310,9 +310,11 @@ What Seyd does differently today:
 - The robot steers the camera's own encoder and switches between its streams.
 - The robot itself checks every pilot's token.
 
-The last two do not depend on the transport. Whether the first two give an
-operator a better picture than a good WebRTC build **has not been measured**.
-ADR 0014 proposes that measurement, and WebRTC as a second transport.
+The last two do not depend on the transport. The first two were measured
+against WebRTC in simulation (ADR 0014): ours freezes much less when single
+packets are lost, neither is clearly better when they are lost in bursts, and
+WebRTC is better on a link narrower than the video. The ADR proposes WebRTC as a
+second transport.
 
 ### Transport: Rust core on quinn, WebTransport to the browser
 

@@ -1,7 +1,7 @@
 # ADR 0014 — WebRTC as a second direct transport
 
-**Status:** proposed 2026-12-30. Nothing is built. Step 1 below measures; the
-rest depends on what it shows.
+**Status:** proposed 2026-12-30. Step 1, the comparison, is done; its results are
+at the end. Nothing else is built.
 
 ## Context
 
@@ -85,7 +85,7 @@ video handling is clearly better and only the reach is missing.
 
 ## Build order
 
-1. **Measure before building.** A test robot sends the same encoded frames over
+1. **Measure before building.** *Done.* A test robot sends the same encoded frames over
    Seyd as it is today and over `str0m`, to the same browser. Each frame carries
    its capture time in the picture, read back from what the page shows, so both
    are measured the same way. Loss of 0, 1 and 5 %, single and in bursts, at
@@ -103,3 +103,64 @@ video handling is clearly better and only the reach is missing.
 5. TURN, and the measurements on real mobile networks.
 
 Each step brings the documentation and the integration skill for what it exposes.
+
+## What step 1 showed (2026-12-30)
+
+One Mac, headless Chrome, a moving 720p picture at 30 fps and 3 Mbps, encoded
+live. Loss and delay were simulated, in both directions. Delay runs from "picture
+ready to encode" to "first seen in the page": no camera and no screen. Frozen
+time is what each gap between undamaged pictures has beyond 100 ms, in a window
+of 15 s.
+
+Each side ran in two settings. Seyd with the `balanced` profile, which holds a
+frame 100 ms for even motion, and without holding. WebRTC with a jitter buffer
+target of 0, and also with the sender asking Chrome to show each picture at once
+(the `playout-delay` header extension).
+
+Medians, as **typical delay / frozen time**:
+
+| Round trip, loss | Runs | Seyd | Seyd, no hold | WebRTC | WebRTC, at once |
+|---|---|---|---|---|---|
+| 20 ms, none | 1 | 131 ms / 0 | 39 ms / 0 | 59 ms / 0 | 45 ms / 0 |
+| 20 ms, 5 % scattered | 1 | 138 ms / 0 | 33 ms / 0 | 62 ms / 0.7 s | 46 ms / 1.6 s |
+| 20 ms, 5 % in bursts | 1 | 133 ms / 1.9 s | 41 ms / 1.1 s | 70 ms / 1.0 s | 45 ms / 0.5 s |
+| 80 ms, 1 % scattered | 4 | 161 ms / 0 | 68 ms / 0 | 106 ms / 0.1 s | 75 ms / 0.6 s |
+| 80 ms, 5 % scattered | 4 | 160 ms / 0.1 s | 65 ms / 0.2 s | 110 ms / 2.0 s | 106 ms / 2.1 s |
+| 80 ms, 5 % in bursts | 4 | 163 ms / 1.4 s | 67 ms / 1.9 s | 109 ms / 0.9 s | 76 ms / 1.9 s |
+| 150 ms, 5 % scattered | 1 | 196 ms / 0.3 s | 99 ms / 0.3 s | 234 ms / 4.2 s | 238 ms / 3.8 s |
+| 150 ms, 5 % in bursts | 4 | 194 ms / 2.4 s | 104 ms / 2.3 s | 157 ms / 3.6 s | 110 ms / 4.8 s |
+
+A link of 2 Mbps for a 3 Mbps picture, 40 ms round trip, no added loss, 20 s:
+
+| | Seyd | Seyd, no hold | WebRTC | WebRTC, at once |
+|---|---|---|---|---|
+| From 3 s in, 1 run: frozen | 3.3 s | 3.0 s | 0 | 0 |
+| From 10 s in, 3 runs: frozen | 0, 1.2, 0 s | 0, 0.7, 0 s | 0, 0, 0 | 0, 0, 0 |
+| From 10 s in: typical delay | 153 ms | 68 ms | 182 ms | 123 ms |
+| From 10 s in: video sent | 1.3 Mbps | 1.2 Mbps | 1.9 Mbps | 1.9 Mbps |
+
+**What it means**
+
+- **Scattered loss: ours is clearly better**, and by more the longer the round
+  trip. Repair data sent ahead costs no round trip.
+- **Loss in bursts: no clear winner.** At 20 and 80 ms WebRTC froze as long or
+  less. At 150 ms ours froze about half as long as WebRTC shown at once, at the
+  same delay. We also showed some damaged pictures; WebRTC showed none. Our repair
+  data follows directly after the packets it protects, so one burst takes both,
+  and we never send a lost packet again.
+- **A narrow link: WebRTC is better.** Our rate control moves in fixed steps once
+  a second, without estimating the link. It freezes at the start and then uses
+  about a third less of the link, at a lower delay.
+- **Our 100 ms hold is the largest delay in the table.** Without it ours is a
+  little faster than the fastest WebRTC setting, and here it seldom froze longer.
+  The hold exists for even motion with a real camera (ADR 0005), which this
+  test does not judge.
+
+**What it does not show.** `str0m` sends no repair data; a WebRTC sender that
+does would do better on scattered loss. The encoder answers every recovery
+request with a keyframe. One machine, one browser, simulated links: no mobile
+network, no Safari. Rows with one run are indications.
+
+**Against the rule in step 2** this is the in-between case. WebRTC is not as good
+on lossy links, and ours does not halve the frozen time when loss comes in bursts
+on a short or medium link.
