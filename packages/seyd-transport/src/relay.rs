@@ -11,6 +11,12 @@
 //! |---|---|
 //! | `1` | one datagram (a chunk, exactly as `send_datagram` would have sent it) |
 //! | `2` | a segment of the control stream (NDJSON bytes, any split) |
+//! | `3` | a piece of a one-way stream: number u32 BE, flags u8, bytes (ADR 0013) |
+//!
+//! Each side numbers the streams it opens from 1 and announces each with an
+//! empty piece, in order, so a number at or below the highest seen is never a
+//! new stream. Flag `1` ends a stream, flag `2` resets it. A peer that knows no
+//! kind `3` ignores it.
 //!
 //! Nothing above the transport knows the difference: the engine's admission
 //! control still measures a queued backlog against the profile's threshold,
@@ -19,17 +25,33 @@
 //! shows up as backlog here (`send_buffer_queued`) instead of as QUIC loss.
 
 use crate::session::{ControlReader, ControlWriter, PathStats, SendError, Session};
+use crate::stream::{Rx, StreamClosed, StreamReceiver, MAX_INBOUND};
 use bytes::{Bytes, BytesMut};
 use futures_util::{SinkExt, StreamExt};
+use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
+use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 use tokio_tungstenite::tungstenite::Message;
 
 pub const KIND_DATAGRAM: u8 = 1;
 pub const KIND_CONTROL: u8 = 2;
+pub const KIND_STREAM: u8 = 3;
+
+const FLAG_FIN: u8 = 1;
+const FLAG_RESET: u8 = 2;
+/// Kind, stream number, flags.
+const STREAM_HEADER: usize = 6;
+/// Everything shares one TCP connection, so a stream goes out in pieces with
+/// room for video between them.
+const STREAM_PIECE: usize = 16 * 1024;
+/// Stream bytes received and not yet read, over the whole session. The relay
+/// has no per-stream flow control; past this the stream is broken off.
+const MAX_STREAM_BACKLOG: usize = 4 * 1024 * 1024;
 
 /// How long the cloud gets to pair us with the pilot.
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -41,6 +63,8 @@ enum Out {
     /// A complete frame (kind byte included) and, for datagrams, the payload
     /// bytes to release from the queued count once it has been written.
     Frame(Bytes, usize),
+    /// A piece of a one-way stream. The permit is released once it is written.
+    Piece(Bytes, Option<OwnedSemaphorePermit>),
     Close(String),
 }
 
@@ -64,9 +88,185 @@ pub struct Relay {
     rtt: Arc<Mutex<RttSample>>,
     rate: Mutex<Rate>,
     closed: watch::Receiver<bool>,
+    /// The number of the last stream opened from this side.
+    last_stream: Mutex<u32>,
+    /// One piece on its way at a time, whichever stream it is from: the next
+    /// waits until this one is written, behind any video queued meanwhile.
+    piece: Arc<Semaphore>,
+}
+
+fn piece(number: u32, flags: u8, data: &[u8]) -> Bytes {
+    let mut f = BytesMut::with_capacity(STREAM_HEADER + data.len());
+    f.extend_from_slice(&[KIND_STREAM]);
+    f.extend_from_slice(&number.to_be_bytes());
+    f.extend_from_slice(&[flags]);
+    f.extend_from_slice(data);
+    f.freeze()
+}
+
+pub(crate) struct RelayStreamSender {
+    number: u32,
+    out: mpsc::UnboundedSender<Out>,
+    piece: Arc<Semaphore>,
+}
+
+impl RelayStreamSender {
+    pub(crate) async fn write(&mut self, data: Bytes) -> Result<(), StreamClosed> {
+        for part in data.chunks(STREAM_PIECE) {
+            let permit = self.piece.clone().acquire_owned().await;
+            let permit = permit.map_err(|_| StreamClosed)?;
+            self.out
+                .send(Out::Piece(piece(self.number, 0, part), Some(permit)))
+                .map_err(|_| StreamClosed)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(&mut self) {
+        let _ = self
+            .out
+            .send(Out::Piece(piece(self.number, FLAG_FIN, &[]), None));
+    }
+
+    pub(crate) fn reset(&mut self) {
+        let _ = self
+            .out
+            .send(Out::Piece(piece(self.number, FLAG_RESET, &[]), None));
+    }
+}
+
+enum In {
+    Data(Bytes),
+    Fin,
+}
+
+/// Reads what the relay task sorts out of the socket. The task dropping its
+/// end without `Fin` is a reset, or the end of the session.
+pub(crate) struct RelayStreamReceiver {
+    rx: mpsc::UnboundedReceiver<In>,
+    backlog: Arc<AtomicUsize>,
+    current: Bytes,
+    finished: bool,
+}
+
+impl AsyncRead for RelayStreamReceiver {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        while self.current.is_empty() {
+            if self.finished {
+                return Poll::Ready(Ok(()));
+            }
+            match std::task::ready!(self.rx.poll_recv(cx)) {
+                Some(In::Data(b)) => self.current = b,
+                Some(In::Fin) => self.finished = true,
+                None => return Poll::Ready(Err(std::io::ErrorKind::ConnectionReset.into())),
+            }
+        }
+        let n = self.current.len().min(buf.remaining());
+        let part = self.current.split_to(n);
+        buf.put_slice(&part);
+        self.backlog.fetch_sub(n, Ordering::Relaxed);
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl Drop for RelayStreamReceiver {
+    fn drop(&mut self) {
+        self.rx.close();
+        let mut left = self.current.len();
+        while let Ok(i) = self.rx.try_recv() {
+            if let In::Data(b) = i {
+                left += b.len();
+            }
+        }
+        self.backlog.fetch_sub(left, Ordering::Relaxed);
+    }
+}
+
+/// Sorts incoming pieces into streams.
+struct Inbound {
+    open: HashMap<u32, mpsc::UnboundedSender<In>>,
+    highest: u32,
+    backlog: Arc<AtomicUsize>,
+    streams: mpsc::Sender<StreamReceiver>,
+}
+
+impl Inbound {
+    fn new(streams: mpsc::Sender<StreamReceiver>) -> Self {
+        Self {
+            open: HashMap::new(),
+            highest: 0,
+            backlog: Arc::default(),
+            streams,
+        }
+    }
+
+    fn piece(&mut self, frame: Bytes) {
+        if frame.len() < STREAM_HEADER {
+            return;
+        }
+        let number = u32::from_be_bytes(frame[1..5].try_into().unwrap());
+        let flags = frame[5];
+        let data = frame.slice(STREAM_HEADER..);
+        if number > self.highest {
+            self.highest = number;
+            self.open.retain(|_, tx| !tx.is_closed());
+            if self.open.len() >= MAX_INBOUND {
+                return;
+            }
+            let (tx, rx) = mpsc::unbounded_channel();
+            let receiver = StreamReceiver(Rx::Relay(RelayStreamReceiver {
+                rx,
+                backlog: self.backlog.clone(),
+                current: Bytes::new(),
+                finished: false,
+            }));
+            if self.streams.try_send(receiver).is_err() {
+                return;
+            }
+            self.open.insert(number, tx);
+        }
+        let Some(tx) = self.open.get(&number) else {
+            return; // refused, reset or finished earlier
+        };
+        let mut keep = flags & (FLAG_FIN | FLAG_RESET) == 0;
+        if !data.is_empty() {
+            let len = data.len();
+            let queued = self.backlog.fetch_add(len, Ordering::Relaxed);
+            if queued + len > MAX_STREAM_BACKLOG || tx.send(In::Data(data)).is_err() {
+                self.backlog.fetch_sub(len, Ordering::Relaxed);
+                self.open.remove(&number);
+                return;
+            }
+        }
+        if flags & FLAG_RESET == 0 && flags & FLAG_FIN != 0 {
+            let _ = tx.send(In::Fin);
+            keep = false;
+        }
+        if !keep {
+            self.open.remove(&number);
+        }
+    }
 }
 
 impl Relay {
+    pub(crate) fn open_stream(&self) -> Result<RelayStreamSender, StreamClosed> {
+        // Held across the send, so numbers reach the peer in order.
+        let mut last = self.last_stream.lock().unwrap();
+        *last += 1;
+        self.out
+            .send(Out::Piece(piece(*last, 0, &[]), None))
+            .map_err(|_| StreamClosed)?;
+        Ok(RelayStreamSender {
+            number: *last,
+            out: self.out.clone(),
+            piece: self.piece.clone(),
+        })
+    }
+
     pub fn max_datagram_size(&self) -> usize {
         MAX_DATAGRAM
     }
@@ -191,6 +391,9 @@ pub(crate) async fn connect(
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
     let (dg_tx, dg_rx) = mpsc::channel::<Bytes>(1024);
     let (ctl_tx, ctl_rx) = oneshot::channel::<(ControlReader, ControlWriter)>();
+    let (st_tx, st_rx) = mpsc::channel::<StreamReceiver>(MAX_INBOUND);
+    let mut inbound = Inbound::new(st_tx);
+    let pieces = Arc::new(Semaphore::new(1));
     let (closed_tx, closed_rx) = watch::channel(false);
     let queued = Arc::new(AtomicUsize::new(0));
     let bytes_tx = Arc::new(AtomicU64::new(0));
@@ -216,6 +419,8 @@ pub(crate) async fn connect(
             bytes: 0,
         }),
         closed: closed_rx,
+        last_stream: Mutex::new(0),
+        piece: pieces.clone(),
     };
 
     tokio::spawn(async move {
@@ -235,6 +440,13 @@ pub(crate) async fn connect(
                                 queued.fetch_sub(release, Ordering::Relaxed);
                             }
                             if res.is_err() {
+                                break "write failed".to_string();
+                            }
+                            bytes_tx.fetch_add(len, Ordering::Relaxed);
+                        }
+                        Some(Out::Piece(frame, _permit)) => {
+                            let len = frame.len() as u64;
+                            if sink.send(Message::Binary(frame)).await.is_err() {
                                 break "write failed".to_string();
                             }
                             bytes_tx.fetch_add(len, Ordering::Relaxed);
@@ -274,6 +486,7 @@ pub(crate) async fn connect(
                                         break "control reader closed".to_string();
                                     }
                                 }
+                                Some(KIND_STREAM) => inbound.piece(b),
                                 _ => {}
                             }
                         }
@@ -317,8 +530,173 @@ pub(crate) async fn connect(
             );
         }
         tracing::info!(session = id, %reason, "relay session ended");
+        pieces.close(); // a writer waiting for its turn must not wait forever
         let _ = closed_tx.send(true);
     });
 
-    Ok(Session::from_relay(id, relay, dg_rx, ctl_rx))
+    Ok(Session::from_relay(id, relay, dg_rx, ctl_rx, st_rx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Ws = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+    /// A session on one end; the raw socket, as the cloud and the pilot see
+    /// it, on the other.
+    async fn pair() -> (Session, Ws) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/relay", l.local_addr().unwrap());
+        let robot = tokio::spawn(async move { connect(1, &url, "s", "t", 1 << 20).await });
+        let (tcp, _) = l.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        ws.next().await.unwrap().unwrap();
+        ws.send(Message::Text(r#"{"type":"relay-attached"}"#.into()))
+            .await
+            .unwrap();
+        (robot.await.unwrap().unwrap(), ws)
+    }
+
+    async fn next_binary(ws: &mut Ws) -> Bytes {
+        loop {
+            if let Message::Binary(b) = ws.next().await.unwrap().unwrap() {
+                return b;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_large_write_arrives_whole() {
+        let (s, mut ws) = pair().await;
+        let data = Bytes::from((0..1_000_000u32).map(|i| i as u8).collect::<Vec<_>>());
+        let body = data.clone();
+        let task = tokio::spawn(async move {
+            let mut st = s.open_stream().await.unwrap();
+            st.write(body).await.unwrap();
+            st.finish();
+            s // keep the session until the pilot has read it all
+        });
+        let mut got = Vec::new();
+        loop {
+            let f = next_binary(&mut ws).await;
+            assert_eq!(&f[..5], [KIND_STREAM, 0, 0, 0, 1]);
+            assert!(f.len() <= STREAM_HEADER + STREAM_PIECE);
+            got.extend_from_slice(&f[STREAM_HEADER..]);
+            if f[5] & FLAG_FIN != 0 {
+                break;
+            }
+        }
+        assert!(got == data);
+        task.await.unwrap();
+    }
+
+    /// The queue itself, with nobody writing it to a socket: whatever a stream
+    /// has left, video queued now goes out after at most one piece.
+    #[tokio::test]
+    async fn video_waits_for_at_most_one_piece() {
+        let (out, mut queue) = mpsc::unbounded_channel();
+        let relay = Relay {
+            out,
+            queued: Arc::default(),
+            capacity: 1 << 20,
+            bytes_tx: Arc::default(),
+            rtt: Arc::default(),
+            rate: Mutex::new(Rate {
+                at: Instant::now(),
+                bytes: 0,
+            }),
+            closed: watch::channel(false).1,
+            last_stream: Mutex::new(0),
+            piece: Arc::new(Semaphore::new(1)),
+        };
+        let mut a = relay.open_stream().unwrap();
+        let mut b = relay.open_stream().unwrap();
+        let (_opened_a, _opened_b) = (queue.recv().await, queue.recv().await);
+        let big = Bytes::from(vec![0u8; 10 * STREAM_PIECE]);
+        let big_b = big.clone();
+        tokio::spawn(async move { a.write(big).await });
+        tokio::spawn(async move { b.write(big_b).await });
+        for _ in 0..5 {
+            let first = queue.recv().await.unwrap();
+            assert!(matches!(first, Out::Piece(..)));
+            relay.send_datagram(Bytes::from_static(b"video")).unwrap();
+            tokio::task::yield_now().await;
+            assert!(matches!(queue.try_recv(), Ok(Out::Frame(..))));
+            assert!(queue.try_recv().is_err(), "a second piece is queued");
+            drop(first); // written: the next piece may go
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_a_sender_resets_the_stream() {
+        let (s, mut ws) = pair().await;
+        let mut st = s.open_stream().await.unwrap();
+        st.write(Bytes::from_static(b"half")).await.unwrap();
+        drop(st);
+        assert_eq!(next_binary(&mut ws).await[5], 0);
+        assert_eq!(&next_binary(&mut ws).await[STREAM_HEADER..], b"half");
+        assert_eq!(next_binary(&mut ws).await[5], FLAG_RESET);
+    }
+
+    #[tokio::test]
+    async fn pilot_streams_are_sorted_and_a_reset_is_an_error() {
+        let (s, mut ws) = pair().await;
+        let mut streams = s.take_streams().unwrap();
+        for f in [
+            piece(1, 0, &[]),
+            piece(2, 0, &[]),
+            piece(1, 0, b"one "),
+            piece(2, 0, b"tw"),
+            piece(1, 0, b"whole"),
+            piece(2, FLAG_RESET, &[]),
+            piece(1, FLAG_FIN, &[]),
+            piece(2, 0, b"o"), // late, for a stream already gone
+        ] {
+            ws.send(Message::Binary(f)).await.unwrap();
+        }
+        let (mut a, mut b) = (streams.recv().await.unwrap(), streams.recv().await.unwrap());
+        let mut got = String::new();
+        a.read_to_string(&mut got).await.unwrap();
+        assert_eq!(got, "one whole");
+        let mut half = Vec::new();
+        let e = b.read_to_end(&mut half).await.unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset);
+        assert!(streams.try_recv().is_err(), "no stream was opened twice");
+    }
+
+    #[test]
+    fn an_unread_stream_cannot_fill_the_memory() {
+        let (tx, mut rx) = mpsc::channel(MAX_INBOUND);
+        let mut i = Inbound::new(tx);
+        let block = vec![0u8; 1 << 20];
+        for _ in 0..8 {
+            i.piece(piece(1, 0, &block));
+        }
+        assert!(i.backlog.load(Ordering::Relaxed) <= MAX_STREAM_BACKLOG);
+        assert!(i.open.is_empty(), "the stream was broken off");
+        drop(rx.try_recv().unwrap());
+        assert_eq!(i.backlog.load(Ordering::Relaxed), 0);
+        for n in 2..200 {
+            i.piece(piece(n, 0, &[]));
+        }
+        assert!(i.open.len() <= MAX_INBOUND);
+    }
+
+    #[tokio::test]
+    async fn the_session_ending_ends_its_streams() {
+        let (s, ws) = pair().await;
+        let mut st = s.open_stream().await.unwrap();
+        drop(ws);
+        s.closed().await;
+        let r = async {
+            loop {
+                st.write(Bytes::from_static(b"x")).await?;
+            }
+        };
+        let r: Result<(), StreamClosed> = tokio::time::timeout(Duration::from_secs(5), r)
+            .await
+            .expect("a write must not hang");
+        assert_eq!(r, Err(StreamClosed));
+    }
 }

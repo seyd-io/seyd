@@ -1,6 +1,7 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
 use crate::relay::Relay;
+use crate::stream::{StreamClosed, StreamReceiver, StreamSender, Tx};
 use bytes::{Buf, Bytes, BytesMut};
 use std::net::SocketAddr;
 use std::sync::Mutex;
@@ -55,6 +56,9 @@ struct Quic {
     conn: quinn::Connection,
     /// Quarter-stream-id prefix identifying this session in datagrams.
     prefix: Bytes,
+    /// What a WebTransport one-way stream starts with: its type, then the
+    /// session it belongs to.
+    stream_header: Bytes,
     rate: Mutex<RateSample>,
     /// `TransportConfig::datagram_send_buffer` for this connection, so the
     /// queued backlog can be recovered from quinn's free-space figure.
@@ -75,6 +79,7 @@ pub struct Session {
     backend: Backend,
     datagrams: Mutex<Option<mpsc::Receiver<Bytes>>>,
     control: Mutex<Option<oneshot::Receiver<(ControlReader, ControlWriter)>>>,
+    streams: Mutex<Option<mpsc::Receiver<StreamReceiver>>>,
 }
 
 impl Session {
@@ -84,6 +89,7 @@ impl Session {
         prefix: Bytes,
         datagrams: mpsc::Receiver<Bytes>,
         control: oneshot::Receiver<(ControlReader, ControlWriter)>,
+        streams: mpsc::Receiver<StreamReceiver>,
         send_buffer_capacity: usize,
     ) -> Self {
         let bytes = conn.stats().udp_tx.bytes;
@@ -91,6 +97,7 @@ impl Session {
             id,
             backend: Backend::Quic(Quic {
                 conn,
+                stream_header: uni_header(&prefix),
                 prefix,
                 rate: Mutex::new(RateSample {
                     at: Instant::now(),
@@ -101,6 +108,7 @@ impl Session {
             }),
             datagrams: Mutex::new(Some(datagrams)),
             control: Mutex::new(Some(control)),
+            streams: Mutex::new(Some(streams)),
         }
     }
 
@@ -109,12 +117,14 @@ impl Session {
         relay: Relay,
         datagrams: mpsc::Receiver<Bytes>,
         control: oneshot::Receiver<(ControlReader, ControlWriter)>,
+        streams: mpsc::Receiver<StreamReceiver>,
     ) -> Self {
         Self {
             id,
             backend: Backend::Relay(relay),
             datagrams: Mutex::new(Some(datagrams)),
             control: Mutex::new(Some(control)),
+            streams: Mutex::new(Some(streams)),
         }
     }
 
@@ -226,6 +236,30 @@ impl Session {
         rx.await.ok()
     }
 
+    /// Open a one-way stream to the pilot (ADR 0013). Waits when the pilot
+    /// already has as many open as it allows.
+    pub async fn open_stream(&self) -> Result<StreamSender, StreamClosed> {
+        match &self.backend {
+            Backend::Quic(q) => {
+                let mut s = q.conn.open_uni().await.map_err(|_| StreamClosed)?;
+                // Behind the control stream, so a loss report or a ping never
+                // waits for a map. Datagrams go before every stream already.
+                let _ = s.set_priority(-1);
+                s.write_all(&q.stream_header)
+                    .await
+                    .map_err(|_| StreamClosed)?;
+                Ok(StreamSender::new(Tx::Quic(s)))
+            }
+            Backend::Relay(r) => Ok(StreamSender::new(Tx::Relay(r.open_stream()?))),
+        }
+    }
+
+    /// One-way streams the pilot opens, in no particular order. Can be taken
+    /// once; dropping the receiver refuses them all.
+    pub fn take_streams(&self) -> Option<mpsc::Receiver<StreamReceiver>> {
+        self.streams.lock().unwrap().take()
+    }
+
     pub fn stats(&self) -> PathStats {
         match &self.backend {
             Backend::Quic(q) => {
@@ -328,6 +362,18 @@ pub(crate) fn split_prefix(mut buf: Bytes) -> Option<(u64, Bytes)> {
     Some((v, buf))
 }
 
+/// WebTransport's one-way stream type.
+const WT_UNI_STREAM: u64 = 0x54;
+
+/// Datagrams name the session by a quarter of its CONNECT stream id, streams
+/// by the id itself.
+fn uni_header(datagram_prefix: &Bytes) -> Bytes {
+    let quarter = split_prefix(datagram_prefix.clone()).map_or(0, |(q, _)| q);
+    let mut h = BytesMut::from(&varint(WT_UNI_STREAM)[..]);
+    h.extend_from_slice(&varint(quarter * 4));
+    h.freeze()
+}
+
 /// Encode a QUIC varint.
 pub(crate) fn varint(v: u64) -> Bytes {
     let mut out = BytesMut::new();
@@ -354,6 +400,13 @@ mod tests {
         let mut r: ControlReader = BufReader::new(Box::new(std::io::Cursor::new(data)));
         assert_eq!(read_line(&mut r).await.as_deref(), Some("{\"ok\":1}"));
         assert_eq!(read_line(&mut r).await, None);
+    }
+
+    #[test]
+    fn a_stream_header_names_the_connect_stream() {
+        // Type 0x54 takes a two-byte varint; quarter id 16 is stream 64, too.
+        assert_eq!(&uni_header(&varint(0))[..], [0x40, 0x54, 0x00]);
+        assert_eq!(&uni_header(&varint(16))[..], [0x40, 0x54, 0x40, 0x40]);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! echoes datagrams, and echoes control lines as `{"echo": <line>}`.
 use seyd_transport::{session, Cert, Endpoint, TransportConfig};
 use std::net::UdpSocket;
+use tokio::io::AsyncReadExt;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -29,6 +30,35 @@ async fn main() -> anyhow::Result<()> {
             tokio::spawn(async move {
                 while let Some(d) = rx.recv().await {
                     let _ = dg.send_datagram(d);
+                }
+            });
+            // One-way streams: each comes back whole on a stream of its own;
+            // one that is reset is reported on the next.
+            let st = s.clone();
+            let mut streams = s.take_streams().unwrap();
+            tokio::spawn(async move {
+                while let Some(mut r) = streams.recv().await {
+                    let st = st.clone();
+                    tokio::spawn(async move {
+                        let mut buf = Vec::new();
+                        if r.read_to_end(&mut buf).await.is_err() {
+                            buf = b"reset".to_vec();
+                        }
+                        if let Ok(mut w) = st.open_stream().await {
+                            if w.write(buf.into()).await.is_ok() {
+                                w.finish();
+                            }
+                        }
+                        // And one the server abandons half way.
+                        if let Ok(mut w) = st.open_stream().await {
+                            let _ = w.write(bytes::Bytes::from_static(b"half")).await;
+                            // Reset at once, the bytes and even the stream's
+                            // header may never leave, and the browser rightly
+                            // shows nothing. Let them arrive first.
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                            w.reset();
+                        }
+                    });
                 }
             });
             if let Some((mut r, mut w)) = s.control().await {

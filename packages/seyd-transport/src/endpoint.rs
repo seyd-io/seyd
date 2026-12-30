@@ -92,10 +92,10 @@ fn make_server_config(cert: &Cert, cfg: &TransportConfig) -> anyhow::Result<quin
         .datagram_receive_buffer_size(Some(cfg.datagram_receive_buffer))
         .initial_mtu(cfg.initial_mtu)
         .mtu_discovery_config(Some(quinn::MtuDiscoveryConfig::default()))
-        // Streams are only the control channel and, later, reliable
-        // channels; datagrams carry media.
+        // Datagrams carry media. Bidi is only the control stream; uni is the
+        // pilot's messages (ADR 0013), three of them taken by HTTP/3 itself.
         .max_concurrent_bidi_streams(16u32.into())
-        .max_concurrent_uni_streams(16u32.into());
+        .max_concurrent_uni_streams((crate::stream::MAX_INBOUND as u32 + 3).into());
     match cfg.congestion {
         Congestion::Bbr => {
             transport

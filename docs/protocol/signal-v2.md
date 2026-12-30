@@ -97,7 +97,13 @@ inside frames.
 | S→P, S→R | text `relay-attached {session_id}` | both sockets are paired; the pilot may now send `hello` |
 | S→P, S→R | text `denied {reason}` then close | `unknown-session`, `bad-token`, `relay-busy`, `relay-unavailable` (robot offline, or it did not attach within 10 s) |
 | S→P, S→R | text `relay-closed {session_id, reason}` then close | the session ended for any reason |
-| both ways | binary `[kind, …payload]` | `kind 1`: one datagram, the bytes `send_datagram` would have sent; `kind 2`: a segment of the control stream (NDJSON, any split) |
+| both ways | binary `[kind, …payload]` | `kind 1`: one datagram, the bytes `send_datagram` would have sent; `kind 2`: a segment of the control stream (NDJSON, any split); `kind 3`: a piece of a one-way stream (ADR 0013), below |
+
+A `kind 3` frame is `[3, stream u32 BE, flags u8, bytes]`, at most 16 KB of
+bytes so that video goes between pieces. Each side numbers the streams it opens
+from 1 and sends an empty first piece in number order; flag `1` ends the
+stream, flag `2` resets it. A peer that knows no `kind 3` ignores it. No
+channel uses these streams yet.
 
 Ordering: the pilot attaches → the server sends the robot `relay-open` → the
 robot attaches → the server sends both `relay-attached`. Closing either socket
