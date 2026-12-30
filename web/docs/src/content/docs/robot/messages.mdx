@@ -34,17 +34,30 @@ The pilot does not choose. It reads the setting from the robot, in `delivery` on
 
 | Limit | Value | When it is exceeded |
 |---|---|---|
-| Message on a `latest` channel | One datagram, about 1 kB. The exact size depends on the path. | Refused |
-| Message on an `every` channel | `max_message_bytes`: 1 MiB unless set, at most 16 MiB. With the daemon 65,507 bytes, the most a UDP datagram holds. | Refused |
+| One message | `max_message_bytes`: 1 MiB unless set, at most 16 MiB. With the daemon 65,507 bytes, the most a UDP datagram holds. | Refused |
 | Waiting on an `every` channel | 4 MiB per session, or two of its largest messages if that is more | Commands: `send` refuses. Sensor messages: that pilot's queue is discarded and reported as a gap. |
+
+On a `latest` channel, a message of up to about 1 kB is sent at once in a single packet. A larger one takes longer. While it is being sent, only the newest message after it waits; the ones between are skipped without a report, which is what `latest` means. What arrives is always whole, and never older than what arrived before it.
 
 Refused means that you are told and nothing is sent. `session.send()` returns `false`, `Agent::push_message` returns an error, and the daemon and the C library write a line in the log.
 
 A robot has one queue for each pilot, so an observer on a slow phone cannot delay the driver or fill the robot's memory.
 
-:::caution
-Large messages on an `every` channel share the link with the video, and nothing limits their share yet. Keep them small and occasional.
-:::
+## Sharing the link with video
+
+Messages on `every` channels, and those over about 1 kB, may use 20 % of the bitrate and wait while video is queued. Meanwhile the robot's encoder is asked for that much less, so video and messages together stay inside the profile's ceiling. When the link gets worse, the share shrinks with it, down to 100 kbps.
+
+| Profile | Share | 50 kB scan | 1 MB map |
+|---|---|---|---|
+| `latency` | 300 kbps | 1.3 s | 27 s |
+| `balanced` | 600 kbps | 0.7 s | 13 s |
+| `quality` | 1,200 kbps | 0.3 s | 7 s |
+
+These are the shortest times, on a link that carries the whole profile. If your messages matter more than the picture, raise `message_share` under `[agent]` in `seydd.toml`, or in `AgentConfig` in Rust. It is a percentage. C and Python use 20 %. The share is counted for each pilot, and all channels to that pilot divide it.
+
+A robot without a video channel gives messages the whole bitrate. Commands from the pilot are not limited, since no video goes that way.
+
+To see what messages use, read `message_kbps` in `stats.agent`. When `abr_reason` is `messages`, they are why the video was asked for less.
 
 ## When messages are missing
 
@@ -68,6 +81,6 @@ A command can also be old when it arrives, if the network stalled for some secon
 
 ## Older versions
 
-Robots and pilots from before this setting existed keep working. Between an old and a new one, an `every` channel behaves as `latest`: messages that fit in a datagram are sent once, larger ones are refused. The browser can tell: `delivery` is then missing from the channel.
+Robots and pilots from before this setting existed keep working. Between an old and a new one, every message is a single packet: those up to about 1 kB are sent once, also on an `every` channel, and larger ones are refused. The browser can tell: `delivery` is then missing from the channel.
 
 The byte layout is in the [protocol contract](/docs/reference/protocol/chunks/), and the reasoning in [ADR 0013](/docs/reference/adr/0013-messages-of-any-size/).

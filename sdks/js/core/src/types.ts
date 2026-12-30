@@ -10,7 +10,7 @@ export interface ChannelInfo {
   fps?: number;
   /**
    * How the channel delivers its messages (ADR 0013). `latest`: the newest
-   * counts, a lost one is not sent again. `every`: each one arrives, once and
+   * counts, a lost or overtaken one is not sent again. `every`: each one arrives, once and
    * in order, while the session lives. Absent from a robot older than ADR 0013,
    * which only knows `latest`.
    */
@@ -101,7 +101,10 @@ export interface AgentStats {
   keyframes_requested?: number; chunks_sent?: number; parity_sent?: number; bytes_sent?: number;
   rtt_ms?: number; min_rtt_ms?: number; cwnd?: number; delivery_kbps?: number;
   [k: string]: unknown;
-  abr_bitrate_kbps?: number; abr_ceiling_kbps?: number; abr_fec_delta?: number; abr_fec_key?: number; abr_reason?: string; abr_loss_pct?: number; abr_loss_pilot_pct?: number;
+  abr_bitrate_kbps?: number; abr_ceiling_kbps?: number; abr_fec_delta?: number; abr_fec_key?: number; abr_reason?: string;
+  /** What messages on streams used over the last second, in kbps, for the busiest session (ADR 0013). */
+  message_kbps?: number;
+  abr_loss_pct?: number; abr_loss_pilot_pct?: number;
 }
 
 export interface PilotStats {

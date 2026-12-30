@@ -13,7 +13,7 @@ last is left out when it is the default, 1 MiB. Kinds:
 | kind | direction | carrier | notes |
 |---|---|---|---|
 | `video` | agent → pilot | datagrams, FEC blocks | payload = H.264 Annex B NAL units |
-| `sensor` | agent → pilot | `latest`: datagrams, `n=1,k=0` per message; `every`: a stream | in a datagram, `frame_id` = per-channel sequence |
+| `sensor` | agent → pilot | `latest`: datagrams, `n=1,k=0` per message, or a stream each when too large; `every`: one stream | in a datagram, `frame_id` = per-channel sequence |
 | `command` | pilot → agent | as `sensor` | same framing; pilot fills `send_ts` |
 
 `delivery` is `latest` or `every` (ADR 0013) and is meaningful for `sensor` and
@@ -59,23 +59,31 @@ ends), so a large keyframe starts leaving before the encoder has finished it.
 
 One message per datagram: header with `n=1, k=0, last_len = payload length,
 chunk_len = payload length, block_idx = 0, END_OF_FRAME set`. Receivers treat
-`frame_id` as a sequence number and may drop stale (older than newest) messages
-for `latest-wins` channels. Payload encoding is the channel's `codec`
+`frame_id` as a sequence number and drop a message on a `latest` channel that is
+not newer than the newest delivered, by the signed 16-bit delta. Payload encoding is the channel's `codec`
 (`json` for this milestone).
 
-A message that does not fit in one datagram on a `latest` channel is refused by
-the sender.
+A message on a `latest` channel that is over 1,350 bytes, or over what the path
+takes, goes on a stream of its own (below). Towards a peer that does not read
+streams the sender refuses it.
 
 ## Messages on streams
 
-An `every` channel uses one long-lived one-way stream per direction and
+A **`latest`** channel uses one stream for each message too large for a
+datagram, and ends the stream after it. `seq` is shared with the channel's
+datagrams: its low 16 bits are the `frame_id` the message would have had, and
+staleness is judged on those bits. A receiver delivers whole messages only. The
+sender keeps one message waiting, the newest, and resets the one it is sending
+only when a newer one has gone as a datagram.
+
+An **`every`** channel uses one long-lived one-way stream per direction and
 session, opened by the sender with its first message: a WebTransport
-unidirectional stream, or relay frames of kind 3 (`signal-v2.md`). The stream
+unidirectional stream, or relay frames of kind 3 (`signal-v2.md`). Every stream
 begins with two bytes, `version = 1` and `channel_id`, then messages back to
 back:
 
 ```
-bytes 0-3    seq        u32 BE   per channel, direction and session; from 1
+bytes 0-3    seq        u32 BE   per channel and direction; on `every` from 1 in each session
 bytes 4-7    send_ts    u32 BE   the sender's clock, low 32 bits of µs
 bytes 8-11   length     u32 BE   at most the channel's max_message_bytes
 bytes 12+    payload
@@ -84,11 +92,11 @@ bytes 12+    payload
 * The pilot says that it reads streams with `"streams": 1` in `hello`. To one
   that did not, the agent sends `every` messages as datagrams, and refuses what
   does not fit.
-* The pilot opens a stream only for a command channel announced as `every`, and
-  the agent reads streams only from the driver.
+* The pilot opens a stream only for a command channel announced with a
+  `delivery`, and the agent reads streams only from the driver.
 * A receiver checks `length` before it allocates anything, and ends the stream
   if it is over the limit.
-* `seq` at or before the last one delivered is dropped. A jump means the
+* On `every`, `seq` at or before the last one delivered is dropped. A jump means the
   messages between will never come; the receiver reports a gap of that size.
 * A sender whose queue is full or whose stream was ended resets it and goes on
   with a new one, without reusing numbers. Nothing is carried over to the next
@@ -96,4 +104,7 @@ bytes 12+    payload
 * The agent holds back `every` sensor messages of a pilot that is too slow in a
   queue of 4 MiB, or two of the largest messages if that is more, and discards
   it whole when it is full.
+* What the agent writes on streams is limited to a share of the bitrate and
+  waits while video is queued (`message_share`, ADR 0013 §3). `message_kbps` in
+  `agent-stats` is what it used.
 * These messages are not in `chunks_sent`, which measures datagram loss.

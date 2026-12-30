@@ -19,7 +19,7 @@ import { RaceError, p2pDeadlineMs, raceCandidates } from './race.js';
 import { StatsTracker } from './stats.js';
 import { RelayTransport, Transport, WebTransportTransport } from './transport.js';
 import { ChannelInfo, LinkQuality, Offer, P2pFailure, PilotStats, QosInfo } from './types.js';
-import { messageLimit, Outbox, readMessages } from './messages.js';
+import { encodeStreamMessage, MAX_IN_DATAGRAM, messageLimit, newer, Outbox, readMessages, Slot } from './messages.js';
 import { encodeMessage, HEADER_LEN, parseChunk } from './wire.js';
 
 export type EngineEvent =
@@ -95,8 +95,9 @@ export class Engine {
   private ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
   private timers: ReturnType<typeof setInterval>[] = [];
   private seqs = new Map<number, number>();
-  /** Commands on `every` channels, and the last sensor message seen on each; both belong to one session. */
+  /** Commands on `every` channels, large ones on `latest` channels, and the last sensor message seen on each. All belong to one session. */
   private outboxes = new Map<number, Outbox>();
+  private slots = new Map<number, Slot>();
   private lastSeq = new Map<number, number>();
   private datagramLimit = 0;
   private welcomed: () => void = () => {};
@@ -221,6 +222,8 @@ export class Engine {
     this.transport = null;
     for (const o of this.outboxes.values()) o.stop();
     this.outboxes.clear();
+    for (const s of this.slots.values()) s.supersede();
+    this.slots.clear();
     t?.close();
     for (const r of this.reassemblers.values()) r.reset();
     this.presenter.reset();
@@ -390,7 +393,7 @@ export class Engine {
     try { reader.releaseLock(); } catch { /* ignore */ }
   }
 
-  /** Messages on `every` channels. They wait for `welcome`, which says what the channels are. */
+  /** Messages too large for a datagram, and those on `every` channels. They wait for `welcome`, which says what the channels are. */
   private async streamLoop(t: Transport, welcomed: Promise<void>): Promise<void> {
     const reader = t.streams.getReader();
     try {
@@ -400,15 +403,16 @@ export class Engine {
         void welcomed.then(() => readMessages(
           value,
           (id) => {
-            const ch = this.transport === t && this.channels.find((c) => c.id === id && c.kind === 'sensor' && c.delivery === 'every');
+            const ch = this.transport === t && this.channels.find((c) => c.id === id && c.kind === 'sensor');
             return ch ? messageLimit(ch) : null;
           },
           (id, m) => {
             if (this.transport !== t) return;
+            const every = this.channels.find((c) => c.id === id)?.delivery === 'every';
             const last = this.lastSeq.get(id) ?? 0;
-            if (m.seq <= last) return;
+            if (every ? m.seq <= last : !newer(this.lastSeq.get(id), m.seq)) return;
             this.lastSeq.set(id, m.seq);
-            if (m.seq > last + 1) this.sink({ t: 'message-gap', channelId: id, missed: m.seq - last - 1, reason: 'skipped' });
+            if (every && m.seq > last + 1) this.sink({ t: 'message-gap', channelId: id, missed: m.seq - last - 1, reason: 'skipped' });
             this.stats.bytesRx += m.payload.length;
             this.sink({ t: 'sensor', channelId: id, seq: m.seq, raw: m.payload, sendTs: m.sendTs }, [m.payload.buffer as ArrayBuffer]);
           },
@@ -433,6 +437,10 @@ export class Engine {
     const ch = this.channels.find((c) => c.id === h.channelId);
     if (h.chunkIdx >= h.n) this.stats.parityRx++;
     if (ch?.kind === 'sensor') {
+      if (ch.delivery === 'latest') {
+        if (!newer(this.lastSeq.get(ch.id), h.frameId)) return; // overtaken by a newer one
+        this.lastSeq.set(ch.id, h.frameId);
+      }
       this.sink({ t: 'sensor', channelId: h.channelId, seq: h.frameId, raw: p.payload.slice(), sendTs: h.sendTs });
       return;
     }
@@ -518,6 +526,13 @@ export class Engine {
     }
     const seq = (this.seqs.get(channelId) ?? 0) + 1;
     this.seqs.set(channelId, seq);
+    let slot = this.slots.get(channelId);
+    if (payload.length > Math.min(MAX_IN_DATAGRAM, t.maxDatagramSize - HEADER_LEN) && this.channels.find((c) => c.id === channelId)?.delivery) {
+      if (!slot) { slot = new Slot(channelId, () => t.openStream()); this.slots.set(channelId, slot); }
+      slot.put(encodeStreamMessage(seq, nowUs(), payload));
+      return true;
+    }
+    slot?.supersede();
     t.sendDatagram(encodeMessage(channelId, seq, payload, nowUs()));
     return true;
   }

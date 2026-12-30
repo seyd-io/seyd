@@ -7,7 +7,7 @@
 // `p2p-failed` event with the robot's NatReport and is retried every 15 s.
 import { EngineEvent } from './engine.js';
 import { Host, InlineHost, WorkerHost, workerSupported } from './host.js';
-import { MESSAGE_HEADER, messageLimit, queueLimit } from './messages.js';
+import { MAX_IN_DATAGRAM, MESSAGE_HEADER, messageLimit, queueLimit } from './messages.js';
 import { SignalClient } from './signal.js';
 import { ChannelInfo, FailureReason, Offer, P2pFailure, PilotStats, QosInfo, SessionEvents, SessionState, TransportKind } from './types.js';
 
@@ -279,7 +279,9 @@ export class SeydSession {
    * string is sent as UTF-8, a `Uint8Array` as it is.
    *
    * How it travels is the channel's `delivery`, which the robot declares. On a
-   * `latest` channel a lost command is not sent again. On an `every` channel
+   * `latest` channel the newest counts: a lost command is not sent again, and
+   * one over about 1 kB, which takes longer, is skipped if a newer one is sent
+   * before its turn. On an `every` channel
    * each one arrives, once and in order, while the session lives; those that
    * had not left when it ended are reported by `message-gap` and are not sent
    * later. Arrival at the robot is not proof that it acted: show the state the
@@ -287,9 +289,9 @@ export class SeydSession {
    *
    * @returns `false`, with nothing sent, when the session is not `connected`,
    * the robot has no such command channel, or the message is too large: over
-   * the channel's `max_message_bytes`, or over one datagram (about 1 kB) on a
-   * `latest` channel. On an `every` channel also when its queue is full, or
-   * when you are an observer.
+   * the channel's `max_message_bytes`, or over one datagram (about 1 kB) to a
+   * robot older than ADR 0013. On an `every` channel also when its queue is
+   * full, or when you are an observer.
    */
   send(channel: string, payload: unknown): boolean {
     const ch = this.channels.find((c) => c.name === channel && c.kind === 'command');
@@ -300,7 +302,9 @@ export class SeydSession {
       const queued = (this.queued.get(ch.id) ?? 0) + MESSAGE_HEADER + bytes.length;
       if (this.role !== 'driver' || queued > queueLimit(ch)) return false;
       this.queued.set(ch.id, queued);
-    } else if (bytes.length > this.datagramLimit) return false;
+    } else if (!ch.delivery) {
+      if (bytes.length > this.datagramLimit) return false; // an older robot
+    } else if (this.role !== 'driver' && bytes.length > Math.min(MAX_IN_DATAGRAM, this.datagramLimit)) return false;
     this.host.post({ t: 'send', channelId: ch.id, payload: bytes }, [bytes.buffer as ArrayBuffer]);
     return true;
   }

@@ -39,8 +39,20 @@ def default_values(text: str) -> dict[str, str]:
     for m in re.finditer(r"fn (\w+)\(\) -> [^{]+\{\s*(.*?)\s*\}", text, re.S):
         body = m.group(2).strip()
         lit = re.search(r'"([^"]*)"', body)
+        if not lit and "::" in body:
+            body = constant(body)
         out[m.group(1)] = f'"{lit.group(1)}"' if lit else body.rstrip(";")
     return out
+
+
+def constant(path: str) -> str:
+    """The value of `some_crate::module::NAME`, read from that crate's source."""
+    crate, *modules, name = path.split("::")
+    src = ROOT.joinpath("packages", crate.replace("_", "-"), "src", *modules).with_suffix(".rs")
+    m = re.search(rf"pub const {name}: \w+ = (.+);", src.read_text())
+    if not m:
+        sys.exit(f"gen-seydd-config: {path} not found in {src}")
+    return m.group(1)
 
 
 def parse_struct(text: str, name: str) -> list[dict]:

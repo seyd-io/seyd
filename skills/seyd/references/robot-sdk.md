@@ -124,8 +124,10 @@ checkout). The key file format is shared by every host.
 - Handlers run on one Seyd thread, in order, and must not block; a slow
   handler delays every later event. Do no I/O in a handler; queue and
   return.
-- A message must fit one datagram, about 1 kB; from C and Python a larger one is
-  dropped with a log line, and a lost one is not sent again. Channels where every
+- A message may be up to 1 MiB; from C and Python a larger one is dropped with a
+  log line. Those over about 1 kB share 20 % of the bitrate
+  (`AgentConfig::message_share` in Rust, fixed in C and Python), and one that is
+  overtaken by a newer one is skipped. A lost one is not sent again. Channels where every
   message must arrive (`delivery: Delivery::Every`, up to `max_message_bytes`)
   can be declared in Rust and in `seydd`, not in C or Python yet. In Rust,
   handle `MessageGap { signal_id, channel, missed, reason }`: those messages

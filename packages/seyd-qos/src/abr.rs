@@ -39,7 +39,10 @@
 //!    emitted as soon as they happen; FEC steps down one level only after
 //!    10 clean seconds. A `steady` decision never moves the bitrate: the
 //!    reason that moved the target is carried until it is emitted.
-//! 6. **At the floor and still congested for 5 s → `suggested_fps = 15`.**
+//! 6. **Messages are paid for by the video rate too** (ADR 0013). What the
+//!    message streams used, the most of the last 5 s, comes off the request,
+//!    so video and messages together stay inside the ceiling.
+//! 7. **At the floor and still congested for 5 s → `suggested_fps = 15`.**
 
 use crate::Profile;
 use std::collections::VecDeque;
@@ -63,6 +66,8 @@ pub struct Sample {
     /// A keyframe left the sender within the last second (RTT sample is
     /// polluted by our own burst).
     pub keyframe_just_sent: bool,
+    /// What message streams used over the last second (ADR 0013).
+    pub message_kbps: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +77,7 @@ pub struct Decision {
     pub fec_key_pct: u32,
     pub suggested_fps: u32,
     /// Why this decision was taken: `loss`, `latency`, `backlog`, `residual`,
-    /// `recover`, `fec-down`, `steady`.
+    /// `recover`, `fec-down`, `messages`, `steady`.
     pub reason: &'static str,
     /// The bitrate moved (the publisher should be told).
     pub bitrate_changed: bool,
@@ -115,6 +120,7 @@ pub struct AbrController {
     last_emitted_kbps: u32,
     loss_window: VecDeque<f64>,
     rtt_window: VecDeque<f64>,
+    message_window: VecDeque<u32>,
     latency_seconds: u32,
     /// Reason of the last target move not yet emitted.
     pending_reason: Option<&'static str>,
@@ -159,6 +165,7 @@ impl AbrController {
             last_emitted_kbps: ceiling_kbps,
             loss_window: VecDeque::new(),
             rtt_window: VecDeque::new(),
+            message_window: VecDeque::new(),
             latency_seconds: 0,
             pending_reason: None,
             current: d,
@@ -172,6 +179,17 @@ impl AbrController {
     /// The decision in force (whatever was last emitted, plus live FEC).
     pub fn current(&self) -> Decision {
         self.current
+    }
+
+    /// What the link is believed to carry, for video and messages together.
+    pub fn link_kbps(&self) -> u32 {
+        self.link().round() as u32
+    }
+
+    fn link(&self) -> f64 {
+        let (fec_delta, _) = self.fec_for_level(self.fec_level);
+        let parity = (100.0 + self.profile.fec_delta_pct as f64) / (100.0 + fec_delta as f64);
+        (self.target_kbps * parity).clamp(self.floor_kbps(), self.ceiling_kbps as f64)
     }
 
     fn fec_for_level(&self, level: usize) -> (u32, u32) {
@@ -312,9 +330,15 @@ impl AbrController {
 
         // ── budget: pay for parity out of the video rate ───────────────────
         let (fec_delta, fec_key) = self.fec_for_level(self.fec_level);
-        let budget_scale = (100.0 + self.profile.fec_delta_pct as f64) / (100.0 + fec_delta as f64);
-        let bitrate = (self.target_kbps * budget_scale)
-            .clamp(self.floor_kbps(), ceiling)
+        // … and for messages. The most of the last 5 s, so that a message now
+        // and then does not make the encoder swing.
+        self.message_window.push_back(s.message_kbps);
+        if self.message_window.len() > 5 {
+            self.message_window.pop_front();
+        }
+        let messages = self.message_window.iter().max().copied().unwrap_or(0);
+        let bitrate = (self.link() - messages as f64)
+            .max(self.floor_kbps())
             .round() as u32;
         let suggested_fps = if self.congested_at_floor_seconds >= 5 {
             15
@@ -339,13 +363,18 @@ impl AbrController {
                 || bitrate == ceiling as u32
                 || bitrate == self.floor_kbps() as u32);
         if bitrate_changed {
-            self.last_emitted_kbps = bitrate;
-            self.last_emit_tick = Some(self.tick);
             // A bitrate move always carries the reason that caused it.
             if reason == "steady" {
-                reason = self.pending_reason.unwrap_or("recover");
+                let other = if messages > 0 && bitrate < self.last_emitted_kbps {
+                    "messages"
+                } else {
+                    "recover"
+                };
+                reason = self.pending_reason.unwrap_or(other);
             }
             self.pending_reason = None;
+            self.last_emitted_kbps = bitrate;
+            self.last_emit_tick = Some(self.tick);
         }
         let fps_changed = suggested_fps != self.current.suggested_fps;
 
@@ -408,6 +437,28 @@ mod tests {
                 .max_bitrate_kbps,
             6000
         );
+    }
+
+    #[test]
+    fn video_makes_room_for_messages_and_takes_it_back() {
+        let mut c = AbrController::new(&BALANCED);
+        let busy = Sample {
+            message_kbps: 600,
+            ..clean()
+        };
+        let out = run(&mut c, std::iter::repeat(busy).take(20));
+        assert_eq!(out.len(), 1, "one move, no swinging: {out:?}");
+        assert_eq!((out[0].max_bitrate_kbps, out[0].reason), (2400, "messages"));
+        // The messages' own share must not shrink because they use it.
+        assert_eq!(c.link_kbps(), 3000);
+        let out = run(&mut c, std::iter::repeat(clean()).take(10));
+        assert_eq!((out[0].max_bitrate_kbps, out.len()), (3000, 1));
+        // A trickle is not worth an encoder change.
+        let trickle = Sample {
+            message_kbps: 50,
+            ..clean()
+        };
+        assert!(run(&mut c, std::iter::repeat(trickle).take(20)).is_empty());
     }
 
     #[test]

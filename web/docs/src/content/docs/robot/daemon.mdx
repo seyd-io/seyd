@@ -52,7 +52,7 @@ This is the demo robot's real configuration, rendered from the repository. Every
 
 Section by section:
 
-- [`[agent]`](/docs/reference/seydd-config/#agent): the robot's identity and policy. `robot_id` and `signal_url` are required. `credential_path` holds the Ed25519 seed, created on first run, and defaults to `/var/lib/seyd/robot.key`. `qos_profile` is the ceiling (`latency`, `balanced` or `quality`; see [QoS profiles](/docs/reference/qos-profiles/)). `quic_port` (4433) is the UDP port a router forward or pinhole must open.
+- [`[agent]`](/docs/reference/seydd-config/#agent): the robot's identity and policy. `robot_id` and `signal_url` are required. `credential_path` holds the Ed25519 seed, created on first run, and defaults to `/var/lib/seyd/robot.key`. `qos_profile` is the ceiling (`latency`, `balanced` or `quality`; see [QoS profiles](/docs/reference/qos-profiles/)). `quic_port` (4433) is the UDP port a router forward or pinhole must open. `message_share` is how much of the bitrate large and must-arrive [messages](/docs/robot/messages/#sharing-the-link-with-video) may use beside video.
 - [`[[channel]]`](/docs/reference/seydd-config/#channel): one per channel, numbered from 1 in file order. That numbering is what the pilot sees. A `video` channel names its stream with `input`, or with [`[[channel.layer]]`](/docs/reference/seydd-config/#channellayer) entries for [simulcast](/docs/robot/simulcast/) as the demo does. A `sensor` channel names a `udp://` input. A `command` channel names a `udp://` output. Both take `delivery` and `max_message_bytes`, explained in [Messages](/docs/robot/messages/).
 - [`[publisher_control]`](/docs/reference/seydd-config/#publisher_control): where the daemon posts its JSON control messages.
 

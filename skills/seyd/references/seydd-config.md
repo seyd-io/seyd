@@ -29,6 +29,7 @@ The robot's identity, transport and policy.
 | `recovery_ladder` | boolean | no | `true` | Ask for the cheapest useful recovery point (LTR → intra-refresh → IDR) rather than always demanding a keyframe. Set false for a publisher that mishandles any `kind` but `idr`. |
 | `relay` | boolean | no | `true` | Serve a session through the cloud relay when the pilot could not connect directly (ADR 0010). The pilot only asks after its direct attempts fail, and its HUD says so; set false to refuse relayed sessions altogether. |
 | `allow_anonymous_pilots` | boolean | no | `0`/`false` | Admit pilots that present no session token (ADR 0012). Only for a local development cloud, which accepts pilots without one: anyone it lets through may then watch or drive this robot. `SEYD_ALLOW_ANONYMOUS_PILOTS=1` in the environment does the same. |
+| `message_share` | integer | no | `20` | How much of the bitrate messages may use beside video, in percent, 1 to 100. Counts messages on `every` channels and those over about 1 kB. The video is asked for that much less while they are being sent. Never less than 100 kbps; a robot without a video channel gives messages it all. |
 | `enrolment_token` | string | no | empty | One-time enrolment token, redeemed on first start when no credential exists yet. `SEYD_ENROLMENT_TOKEN` overrides it — prefer the environment, so a provisioning secret need not be written to disk. |
 
 ## `[[channel]]`
@@ -46,7 +47,7 @@ One per channel; numbered from 1 in file order, and that numbering is what the p
 | `layer` | array of tables | no | empty | Simulcast layers. Empty means the single `input` above — the ordinary case, and what every pre-simulcast config keeps doing. |
 | `max_bitrate_kbps` | integer | no | `0`/`false` | The most this video channel's publisher can encode, in kbps; 0 (the default) means it has no limit of its own. Set it when the encoder tops out below the QoS profile's ceiling — a drone whose highest setting is 4 Mbps under the `quality` profile's 6 — so the rate controller's range, floor and `video-config` requests stay within what the publisher can deliver. |
 | `delivery` | `"latest"` \| `"every"` | no | `"latest"` | How a `sensor` or `command` channel delivers its messages. `latest` (the default): the newest counts and a lost one is not sent again, for joysticks and positions. `every`: each one arrives, in order, while the session lives, for mode switches and log lines. Never use `every` for motion. |
-| `max_message_bytes` | integer | no | `0`/`false` | The largest message a `sensor` or `command` channel carries, in bytes; larger ones are refused. 0 (the default) means 65507, which is also the most, because the daemon's inputs and outputs are UDP datagrams. A `latest` channel is limited to about 1 kB whatever this says. |
+| `max_message_bytes` | integer | no | `0`/`false` | The largest message a `sensor` or `command` channel carries, in bytes; larger ones are refused. 0 (the default) means 65507, which is also the most, because the daemon's inputs and outputs are UDP datagrams. |
 
 ## `[[channel.layer]]`
 

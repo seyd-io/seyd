@@ -383,6 +383,7 @@ pub unsafe extern "C" fn seyd_agent_create(
             // Off, and for the same reason not in the struct; a development
             // setup sets SEYD_ALLOW_ANONYMOUS_PILOTS=1 instead.
             allow_anonymous_pilots: defaults.allow_anonymous_pilots,
+            message_share: defaults.message_share,
         };
 
         let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -718,9 +719,10 @@ pub unsafe extern "C" fn seyd_push_frame_layer(
 
 /// Send a message on a sensor channel to every connected pilot. Never blocks.
 ///
-/// The message must fit in one datagram, about 1 kB; a larger one is dropped
-/// with a warning in the log. A lost message is not sent again: the next one
-/// replaces it. Channels where every message must arrive (ADR 0013) cannot be
+/// The newest message counts. A small one that is lost is not sent again; one
+/// over about 1 kB takes longer, and is skipped if a newer one is ready before
+/// its turn. The most is 1 MiB; a larger one is dropped with a warning in the
+/// log. Channels where every message must arrive (ADR 0013) cannot be
 /// declared from C yet.
 ///
 /// # Safety
