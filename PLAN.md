@@ -478,7 +478,8 @@ begins with compiling Rust.
     command message has to fit one datagram, and the `reliable` option is
     accepted but has no effect. Split and reassemble larger messages, and
     carry must-arrive messages on a QUIC stream of their own so they never
-    hold up video. Wire format, so **ADR first**. *Done when* a 1 MB map and a
+    hold up video. Wire format, so ADR first: **ADR 0013, accepted
+    2026-12-30**. *Done when* a 1 MB map and a
     must-arrive mode switch both cross a 5 % loss link while a video stream's
     frame interval stays unchanged, from every SDK.
 32. **Install in one line.** Pulls the packaging half of item 17 forward:
@@ -532,6 +533,21 @@ begins with compiling Rust.
     silence may last before the agent tells the robot to stop, instead of every
     integrator writing that timer. *Done when* pulling the operator's network
     cable stops the example robot with no code in the example.
+
+42. **A deadline on the receiving end** (owner, 2026-12-30; not started,
+    compare before designing). A developer sets how long a channel may stay
+    silent, and is told when a periodic, unreliable message stops coming:
+    lost sensor data in the operator's app, lost steering commands on the
+    robot. What exists: the browser's `link` event is one verdict on the whole
+    connection; `on_session_ended` fires when the pilot is gone, not when
+    commands pause; sensor messages carry a sequence number, so a gap shows
+    only once the next one arrives; and the Tello bridge writes its own timer
+    for sticks (`--hold-ms`). ADR 0013's `max_age_ms` and gap event judge
+    messages that arrive. ROS 2 and DDS call this the *deadline* policy, so
+    items 34 and 38 can map to it. It would supply the command timer in 41 and
+    part of 25: design the three together. *Done when* both ends can set a
+    deadline per channel and get one event when it is missed and one when
+    messages return, on a session that is otherwise up.
 
 Start with 31 and 32: they are independent of each other, and everything a
 new user meets first depends on one of them.

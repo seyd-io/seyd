@@ -36,7 +36,9 @@ the plan; follow it.
   after the direct race fails, always shown as relayed), 0011 (a publisher
   states its own bitrate ceiling: `max_bitrate_kbps` per video channel lowers
   the rate controller's range; never raises it), 0012 (the robot decides who
-  gets in: only sessions its cloud announced, with a token it verified itself). Add one for every
+  gets in: only sessions its cloud announced, with a token it verified itself), 0013 (messages of any size, and messages that
+  must arrive: datagrams for small `latest` ones, budgeted QUIC streams for the
+  rest). Add one for every
   decision of that weight; never change a wire format or public API without one.
 - **SPEC.md** — product specification: vision, use cases, architecture,
   the no-transcoding principle, latency reality, technology choices. Written
