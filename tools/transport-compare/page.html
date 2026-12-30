@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Copyright 2026 Anton Gravestam -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Shows the robot's video over Seyd or WebRTC and reads the picture number
+     off what is shown, the same way for both. compare.py drives it. -->
+<canvas id="seyd"></canvas><video id="rtc" autoplay muted playsinline></video>
+<script type="module">
+const q = new URLSearchParams(location.search);
+const hold = q.get('hold') === null ? null : +q.get('hold');
+const R = (window.R = { shown: [], offset: -Infinity, state: '' });
+let source;
+
+if (q.get('transport') === 'webrtc') {
+  source = document.getElementById('rtc');
+  document.getElementById('seyd').remove();
+  const pc = (window.pc = new RTCPeerConnection());
+  const { receiver } = pc.addTransceiver('video', { direction: 'recvonly' });
+  receiver.jitterBufferTarget = hold ?? 0;
+  pc.ontrack = (e) => { source.srcObject = new MediaStream([e.track]); };
+  pc.onconnectionstatechange = () => { R.state = pc.connectionState; };
+  await pc.setLocalDescription();
+  const res = await fetch(q.get('offer'), { method: 'POST', body: JSON.stringify(pc.localDescription) });
+  await pc.setRemoteDescription(await res.json());
+} else {
+  source = document.getElementById('seyd');
+  document.getElementById('rtc').remove();
+  const { SeydSession } = await import('/dist/index.js');
+  const s = (window.s = new SeydSession({
+    signalUrl: q.get('signal'), token: q.get('token'), canvas: source, relay: false, retryMs: 6e5,
+    ...(hold === null ? {} : { presentationDelayMs: hold }),
+  }));
+  s.on('state', (e) => { R.state = e.state; });
+  s.connect(q.get('robot'));
+}
+
+const small = document.createElement('canvas');
+small.width = 320; small.height = 180;
+const g = small.getContext('2d', { willReadFrequently: true });
+const rows = [48, 240, 432, 624].map((y) => (y + 24) / 4);
+let last = -1, lastWhole = false;
+function number(px, y) {
+  let bits = 0;
+  for (let c = 0; c < 20; c++) bits = (bits << 1) | (px[(Math.floor(y) * 320 + c * 16 + 8) * 4] > 125 ? 1 : 0);
+  const n = bits >> 4;
+  return (bits & 15) === ((n ^ (n >> 4) ^ (n >> 8) ^ (n >> 12)) & 15) ? n : -1;
+}
+function look() {
+  requestAnimationFrame(look);
+  const now = performance.now();
+  // Date.now() is rounded down to a millisecond, so the largest difference is the truest.
+  R.offset = Math.max(R.offset, Date.now() - now);
+  const w = source.videoWidth ?? source.width;
+  if (!w || (source.readyState !== undefined && source.readyState < 2)) return;
+  g.drawImage(source, 0, 0, 320, 180);
+  const px = g.getImageData(0, 0, 320, 180).data;
+  const seen = rows.map((y) => number(px, y));
+  const n = Math.max(...seen);
+  const whole = n >= 0 && seen.every((v) => v === n);
+  if (n < 0 || (n === last && whole === lastWhole)) return;
+  last = n; lastWhole = whole;
+  R.shown.push([n, now, whole]);
+}
+requestAnimationFrame(look);
+</script>
