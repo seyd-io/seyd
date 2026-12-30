@@ -61,8 +61,8 @@ against the header.
   H.264 (`avc1.…`, RTSP and RTP), H.265 (`hev1.…`/`hvc1.…`, RTSP and RTP) and
   MJPEG (`mjpeg`, RTSP only; the daemon refuses `rtp://` MJPEG). Sensor input
   and command output are `udp://` or `tcp://`.
-- **The pilot is Chrome or Edge**, desktop or Android. No Safari, so nothing
-  on iPhone or iPad. There is no native pilot SDK; mobile SDKs come when a
+- **The pilot is Chrome or Edge**, desktop or Android. Safari, Firefox,
+  iPhone and iPad are unsupported. There is no native pilot SDK; mobile SDKs come when a
   customer needs them.
 - **One signal server per robot and pilot.** Both must use the same
   `signal_url`; that is where the introduction happens.

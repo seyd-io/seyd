@@ -552,8 +552,17 @@ begins with compiling Rust.
     deadline per channel and get one event when it is missed and one when
     messages return, on a session that is otherwise up.
 
-Start with 31 and 32: they are independent of each other, and everything a
-new user meets first depends on one of them.
+43. **WebRTC as a second transport** (owner, 2026-12-30: a transport of our own
+    has no value in itself). ADR 0014, proposed. First a comparison: the same
+    encoded frames over Seyd and over WebRTC to the same browser, with loss,
+    long round trips and a link that narrows. Then decide which comes first, on
+    the rule in the ADR. *Done when* the comparison is published with its method,
+    and, if WebRTC goes in, a robot behind a port-restricted router is driven
+    directly from a browser and from an iPhone.
+
+Start with 32 and the comparison in 43: everything a new user meets first
+depends on the one, and the other decides how much more work our own video
+handling should get.
 
 ## Verification
 
@@ -568,6 +577,6 @@ new user meets first depends on one of them.
 2. ~~Repo visibility / licence~~ — **decided 2026-10-06: everything that runs on customer hardware is public under Apache-2.0, the hosted cloud is private; `docs/open-source.md`.**
 3. Regions and residency: `europe-west1` only for now; whether session metrics/NAT reports may leave the EU if a US signaling region is added later; whether to move off GCP entirely to an EU provider (the compose stack keeps that a deployment task, not a rewrite).
 4. Pricing model — a `seyd-business` decision (`business.md`, "Open pricing questions"); the engineering need is the console's `plan` field and the relay tier.
-5. ~~Safari: verify `serverCertificateHashes`~~ — **verified 2026-09-02: Safari does not support it, so the web pilot is Chromium-only and no iOS device can run it** (every iOS browser is WebKit). Decided for now: do **not** build the CA-signed-cert fallback (`<robot>.p2p.seyd.io` + DNS-01) — it would force candidate URLs to become hostnames, likely losing the LAN `host` candidate to DNS-rebinding protection and putting DNS TTLs in front of network-change re-gather, for a control-plane dependency we currently don't have. Mobile is served by the Milestone C native SDKs (item 21) instead; Android already works today in Chrome on a handset (verified 2026-09-02). Hardened on 2026-09-03: WebKit has said it *does not intend* to implement `serverCertificateHashes` (`w3c/webtransport#623`, closed as not planned), so this is a permanent constraint, not a wait. A WASM module cannot route around it — the page has no UDP socket to run QUIC on, and the verifier sits below the API. Still open: whether a customer need reopens the browser-on-iOS question, and if so, WebRTC data channels (fingerprint trust by design, ICE for free, but a second transport and its own ADR) versus CA-signed certs — where Let's Encrypt IP-address certs (GA 2026-01, 6-day profile) are the unevaluated variant that keeps candidates as IP literals but only serves publicly reachable, stably addressed robots. Per-robot certs with robot-generated keys either way (never one shared wildcard key).
+5. **Safari and Firefox: test again.** An iPhone failed to connect on 2026-09-02, and we concluded that WebKit would never support `serverCertificateHashes`. That was wrong: WebKit implemented it in October 2025, and MDN lists Safari 26.4 and Firefox 125. The cause of the failure is unknown. Run the pilot page in current versions and write down the version and the error. Until one works, the web pilot is Chromium only; Android works in Chrome (verified 2026-09-02). Decided and still valid: do **not** build CA-signed certificates per robot (`<robot>.p2p.seyd.io`), which would turn candidate URLs into hostnames and put DNS in front of every network change. WebRTC (item 43, ADR 0014) is the other way to these browsers.
 6. GStreamer pipeline input in `seydd` beside RTP/RTSP.
 7. First design partner and archetype — tracked in `seyd-business`.

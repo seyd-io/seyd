@@ -38,7 +38,8 @@ the plan; follow it.
   the rate controller's range; never raises it), 0012 (the robot decides who
   gets in: only sessions its cloud announced, with a token it verified itself), 0013 (messages of any size, and messages that
   must arrive: datagrams for small `latest` ones, budgeted QUIC streams for the
-  rest). Add one for every
+  rest), 0014 (proposed: WebRTC as a
+  second transport, after a measured comparison). Add one for every
   decision of that weight; never change a wire format or public API without one.
 - **SPEC.md** — product specification: vision, use cases, architecture,
   the no-transcoding principle, latency reality, technology choices. Written
