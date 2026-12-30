@@ -5,6 +5,7 @@ description: Choose how a sensor or command channel delivers, know the size limi
 
 import { Code } from '@astrojs/starlight/components';
 import messagesToml from '@repo/examples/messages-robot/seydd.toml?raw';
+import robotPy from '@repo/examples/messages-robot/robot.py?raw';
 import modeSwitch from '@repo/sdks/js/core/examples/mode-switch.ts?raw';
 
 A sensor or command channel carries messages: opaque bytes that Seyd delivers whole and never looks into. The robot says, per channel, what should happen when the network loses one.
@@ -26,15 +27,37 @@ This is a complete daemon configuration, rendered from the repository.
 
 <Code code={messagesToml} lang="toml" title="examples/messages-robot/seydd.toml" />
 
-In Rust, the same two settings are fields of `ChannelSpec`: `delivery: Delivery::Every` and `max_message_bytes`. The C and Python SDKs cannot set them yet: every channel they declare is `latest`. If you need `every` from C or Python today, run the daemon next to your program.
+In Rust, the same settings are fields of `ChannelSpec`: `delivery`, `max_message_bytes`, `retain` and `max_age_ms`. The C and Python SDKs cannot set them yet: every channel they declare is `latest`. If you need `every` from C or Python today, run the daemon next to your program.
 
 The pilot does not choose. It reads the setting from the robot, in `delivery` on each entry of `session.channels`.
+
+## Keep the last one for whoever joins
+
+A map published when the robot starts is gone when an operator connects an hour later. Set `retain = true` on a sensor channel, and the robot keeps the last message and sends it to each pilot who joins.
+
+- It works with both kinds of `delivery`. Each new message replaces the kept one.
+- On a retained channel even a small message is sent again until it arrives, so everyone ends up with the last one. Leave `retain` off for positions and other things repeated many times a second.
+- The kept message lives in the robot's memory, so publish it again after a restart.
+- The browser cannot tell how old it is. If that matters, put the time in the message.
+
+Commands are never kept. A robot must not be handed an order meant for an earlier session.
+
+## Hand over large messages in the daemon
+
+A UDP datagram holds 64 kB at most, and many systems allow less: macOS sends 9 kB unless told otherwise. Use `tcp://` for anything larger. Each message is then preceded by its length, as 4 bytes with the most significant first.
+
+- **Sensor `input`**: the daemon listens on the address, and your programs connect to it.
+- **Command `output`**: your program listens, and the daemon connects to it, again and again until it answers. A command that arrives while nobody is connected is dropped and reported as `undelivered`. The same goes for commands waiting behind a program that has read nothing for two seconds.
+
+This program is the robot's side of the two TCP channels above.
+
+<Code code={robotPy} lang="python" title="examples/messages-robot/robot.py" />
 
 ## Limits
 
 | Limit | Value | When it is exceeded |
 |---|---|---|
-| One message | `max_message_bytes`: 1 MiB unless set, at most 16 MiB. With the daemon 65,507 bytes, the most a UDP datagram holds. | Refused |
+| One message | `max_message_bytes`: 1 MiB unless set, at most 16 MiB. In the daemon a `udp://` channel has 65,507 bytes, both unless set and at most. | Refused |
 | Waiting on an `every` channel | 4 MiB per session, or two of its largest messages if that is more | Commands: `send` refuses. Sensor messages: that pilot's queue is discarded and reported as a gap. |
 
 On a `latest` channel, a message of up to about 1 kB is sent at once in a single packet. A larger one takes longer. While it is being sent, only the newest message after it waits; the ones between are skipped without a report, which is what `latest` means. What arrives is always whole, and never older than what arrived before it.
@@ -65,9 +88,9 @@ To see what messages use, read `message_kbps` in `stats.agent`. When `abr_reason
 
 | Where | How | Reasons |
 |---|---|---|
-| In the browser | the `message-gap` event, `{ channel, missed, reason }` | `skipped`: the robot discarded sensor messages this pilot was too slow to take. `not-sent`: your commands had not left the browser when the link died. |
-| Daemon | a `message-gap` message on the publisher-control port | `skipped`: the pilot gave up on commands it had already numbered. `overflow`: a pilot was too slow and its queue was discarded. `session-ended`: a pilot left with messages still waiting. |
-| Rust | `AgentEvent::MessageGap` | The same three, as `GapReason` |
+| In the browser | the `message-gap` event, `{ channel, missed, reason }` | `skipped`: the robot discarded sensor messages this pilot was too slow to take. `not-sent`: your commands had not left the browser when the link died. `too-old`: the robot dropped your command because it came too late. |
+| Daemon | a `message-gap` message on the publisher-control port | `skipped`: the pilot gave up on commands it had already numbered. `overflow`: a pilot was too slow and its queue was discarded. `session-ended`: a pilot left with messages still waiting. `too-old`: a command came too late and was dropped. `undelivered`: a command reached the daemon, but your program did not take it. |
+| Rust | `AgentEvent::MessageGap` | The same, as `GapReason`, without `undelivered` |
 
 `missed` counts what is known to be missing. A message that had been handed to the network just before the link died may be lost without being counted, so treat the end of a session as "the last commands may not have arrived".
 
@@ -77,7 +100,15 @@ A command that reached the robot has not necessarily been carried out. Have the 
 
 <Code code={modeSwitch} lang="ts" title="sdks/js/core/examples/mode-switch.ts" />
 
-A command can also be old when it arrives, if the network stalled for some seconds. If that matters, put the time in the message and let the robot decide.
+## Commands that come too late
+
+After a stall in the network, a command can arrive seconds after the operator gave it. On an `every` channel, one that is more than two seconds old is dropped, and both the robot and the operator are told. Change the limit with `max_age_ms` on the channel; `0` never drops. A `latest` channel has no limit unless you set one.
+
+- Age counts from `send()`, so time spent waiting in the browser is included. An ordinary trip across the network is not. The clocks of the two machines need not agree.
+- A large command is judged when it starts to arrive, so a mission plan that takes ten seconds to send is not too old for that. One waiting behind it may be: give large files a channel of their own.
+- If the operator's computer has just been asleep, its commands may be dropped as too old for the first few seconds.
+
+This does not replace stopping the robot when steering commands stop coming. No command arrives then, so there is nothing to judge.
 
 ## Older versions
 

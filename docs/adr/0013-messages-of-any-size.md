@@ -47,7 +47,9 @@ what the data means and because both ends must know it before the first message.
 
 Sensor channels may also set `retain = true`: the agent keeps the last message
 and gives it to each pilot who joins. Command channels may not; a command must
-never be replayed to a robot.
+never be replayed to a robot. To a pilot that reads streams, a retained channel
+uses them for every message, also small ones (settled in step 4): a map that
+changes once an hour and is lost once would be wrong for an hour.
 
 `{reliable}` is removed from `send()`. It has never done anything.
 
@@ -127,9 +129,18 @@ protect and gets the whole ceiling. The share is one setting, `message_share`.
   screen shows that, never the button.
 - **It must not carry motion.** Drive commands on `every` would arrive late, in
   a bunch, after a stall. Command channels therefore have `max_age_ms`: the
-  agent drops a command that is older on arrival, using the clock offset it has
-  from `ping`/`pong`, and reports it as a gap. The default is off for `latest`
+  agent drops a command that is older on arrival, and reports it as a gap to
+  the host and to the pilot, which would otherwise believe it had arrived. The default is off for `latest`
   and 2,000 ms for `every`.
+
+  How age is known, settled in step 4: the agent has no clock offset, only the
+  pilot computes one. But every `ping` carries the pilot's clock, so the least of
+  (time of receipt − `t1`) over the last five is the offset plus the fastest
+  recent trip, and age is counted from there. It needs no protocol change and
+  works with older pilots. It is measured when a message starts to arrive, so a
+  large one is not too old for being large. The error after a stall is at most
+  about a second, and a laptop that slept with its clock stopped has its commands
+  dropped for about five.
 
 Only the driver's command streams are read. An observer's are reset at once,
 the same rule as for datagrams (ADR 0012).
@@ -152,7 +163,7 @@ the same rule as for datagrams (ADR 0012).
 | Surface | Change |
 |---|---|
 | `seydd.toml` | `delivery`, `retain`, `max_message_bytes`, `max_age_ms` per channel; `message_share` per agent |
-| `seydd` inputs and outputs | `tcp://` beside `udp://`, each message preceded by its length as u32 BE, because a UDP datagram cannot carry more than 64 kB |
+| `seydd` inputs and outputs | `tcp://` beside `udp://`, each message preceded by its length as u32 BE, because a UDP datagram cannot carry more than 64 kB. The daemon listens for an input and connects for an output; a command nobody takes is dropped and reported, never kept |
 | C ABI | `seyd_channel_set_delivery(agent, channel, &options)` before start, an `on_message_gap` setter, new status codes. All appended; `seyd_channel_config` and `seyd_callbacks` keep their layout, so ABI version 1 stands (ADR 0004) |
 | Python | keyword arguments on `add_channel`, `on_message_gap` |
 | Rust | fields on `ChannelSpec`, `AgentEvent::MessageGap` |
@@ -206,7 +217,7 @@ video running:
 2. `every` from robot to pilot and back, with limits and gap events, and the
    `delivery` and `max_message_bytes` keys in `seydd` and Rust. *Done.*
 3. Large `latest` messages, the budget and the controller change. *Done.*
-4. `retain`, `max_age_ms`, and the TCP input and output in `seydd`.
+4. `retain`, `max_age_ms`, and the TCP input and output in `seydd`. *Done.*
 5. C and Python, then the five checks above.
 
 Each step brings the documentation and the integration skill for what it exposes.

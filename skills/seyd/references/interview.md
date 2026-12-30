@@ -64,14 +64,17 @@ whose answer you already have and explain the ones the user finds odd.
     has it?** Battery, pose, speed, state machine, alarms. Small and frequent
     is the sensor channel's job; bulk data is not.
     *Decides the sensor channels* (name, codec `json` or `octet-stream`,
-    source: a UDP datagram per message to the daemon, or `push_message`).
+    source: a UDP datagram per message to the daemon, `tcp://` for messages over
+    64 kB, or `push_message`).
 12. **Is there an existing message shape?** A JSON schema, protobuf, a ROS
     message.
     *Keep it.* The pilot receives the bytes; JSON is parsed for you,
     anything else arrives raw.
 
     *Also ask which of them are said once* (a log line, an alarm) rather than
-    repeated: those channels get `delivery = "every"`. The daemon and the Rust
+    repeated: those channels get `delivery = "every"`. And which are published
+    once but needed by everyone who joins later (a map, a configuration): those
+    get `retain = true`. The daemon and the Rust
     crate can set it; the C and Python SDKs cannot yet.
 
 ## D. Commands (pilot → robot) and safety
@@ -91,7 +94,8 @@ whose answer you already have and explain the ones the user finds odd.
     the actuators when the pilot's repeats stop).
 15. **How old may a command be before it is ignored?** A command that sat in
     a queue is not the operator's current intent.
-    *Decides the stale-command rule.* Act on the newest datagram and drop
+    *Decides `max_age_ms`* on the command channel (default: 2 s on `every`, no
+    limit on `latest`). In the program itself, act on the newest datagram and drop
     the ones behind it; the demo additionally carries a `ts` of the pilot's
     clock, which only works with NTP-synced clocks.
 16. **How many pilots at once, and should observers exist?** One driver, up to
@@ -99,7 +103,7 @@ whose answer you already have and explain the ones the user finds odd.
     *Decides `max_sessions`.*
 17. **Is there an existing control path** (UDP, ROS topic, MQTT, serial)?
     *Reuse it.* The daemon writes each command as one UDP datagram with the
-    raw payload; a bridge of a few lines converts to anything else.
+    raw payload, or over TCP preceded by its length; a bridge of a few lines converts to anything else.
 
 ## E. The pilot
 

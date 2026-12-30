@@ -40,14 +40,16 @@ One per channel; numbered from 1 in file order, and that numbering is what the p
 |---|---|---|---|---|
 | `kind` | `"video"` \| `"sensor"` \| `"command"` | **yes** | — | `video`, `sensor` or `command`. |
 | `name` | string | **yes** | — | The channel's name as shown to the pilot and used in `SeydSession.send`. |
-| `input` | string | no | empty | Where the bytes come from: `rtsp://` or `rtp://` for video, `udp://` for a sensor. Required for `video` and `sensor` channels without layers. |
-| `output` | string | no | empty | Where a `command` channel delivers each driver message, as one UDP datagram per message. |
+| `input` | string | no | empty | Where the bytes come from: `rtsp://` or `rtp://` for video, `udp://` or `tcp://` for a sensor. The daemon listens on a sensor's address. Over UDP a datagram is a message; over TCP each message is preceded by its length as 4 bytes, most significant first. Required for `video` and `sensor` channels without layers. |
+| `output` | string | no | empty | Where a `command` channel delivers each driver message. `udp://`: one datagram per message. `tcp://`: the daemon connects to that address, and again when the connection ends, and each message is preceded by its length as 4 bytes, most significant first. |
 | `codec` | string | no | `"json"` | A WebCodecs codec string for video (`avc1.42001f`, `hev1.…`, `mjpeg`); `json` or `octet-stream` for messages. |
 | `fps` | integer | no | `0`/`false` | Nominal frame rate of a video channel; 0 for messages. |
 | `layer` | array of tables | no | empty | Simulcast layers. Empty means the single `input` above — the ordinary case, and what every pre-simulcast config keeps doing. |
 | `max_bitrate_kbps` | integer | no | `0`/`false` | The most this video channel's publisher can encode, in kbps; 0 (the default) means it has no limit of its own. Set it when the encoder tops out below the QoS profile's ceiling — a drone whose highest setting is 4 Mbps under the `quality` profile's 6 — so the rate controller's range, floor and `video-config` requests stay within what the publisher can deliver. |
 | `delivery` | `"latest"` \| `"every"` | no | `"latest"` | How a `sensor` or `command` channel delivers its messages. `latest` (the default): the newest counts and a lost one is not sent again, for joysticks and positions. `every`: each one arrives, in order, while the session lives, for mode switches and log lines. Never use `every` for motion. |
-| `max_message_bytes` | integer | no | `0`/`false` | The largest message a `sensor` or `command` channel carries, in bytes; larger ones are refused. 0 (the default) means 65507, which is also the most, because the daemon's inputs and outputs are UDP datagrams. |
+| `max_message_bytes` | integer | no | `0`/`false` | The largest message a `sensor` or `command` channel carries, in bytes; larger ones are refused. 0 (the default) means 65507 over `udp://`, which is also the most a datagram holds, and 1048576 (1 MiB) over `tcp://`, where it can be at most 16777216 (16 MiB). |
+| `retain` | boolean | no | `0`/`false` | Keep the last message of a `sensor` channel and give it to each pilot who joins. For a map or a configuration that is published once. |
+| `max_age_ms` | string | no | empty | Drop a driver message on a `command` channel that is more than this many milliseconds old when it arrives, and report it as a `message-gap` with reason `too-old`. 0 never drops. Not set, it is 2000 on an `every` channel, and nothing is dropped on a `latest` one. |
 
 ## `[[channel.layer]]`
 

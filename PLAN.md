@@ -480,9 +480,9 @@ begins with compiling Rust.
     carry must-arrive messages on a QUIC stream of their own so they never
     hold up video. Wire format, so ADR first: **ADR 0013, accepted
     2026-12-30**. Built so far: must-arrive (`every`) channels both ways, from
-    `seydd` and Rust to the browser, large `latest` messages, and a budget
-    beside video (`message_share`). Left: `retain`, `max_age_ms`, TCP in
-    `seydd`, C and Python. *Done when* a 1 MB map and a
+    `seydd` and Rust to the browser, large `latest` messages, a budget
+    beside video (`message_share`), `retain`, `max_age_ms`, and TCP in
+    `seydd`. Left: C and Python, and the acceptance checks. *Done when* a 1 MB map and a
     must-arrive mode switch both cross a 5 % loss link while a video stream's
     frame interval stays unchanged, from every SDK.
 32. **Install in one line.** Pulls the packaging half of item 17 forward:

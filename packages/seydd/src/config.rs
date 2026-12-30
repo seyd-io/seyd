@@ -134,12 +134,16 @@ pub struct Channel {
     /// The channel's name as shown to the pilot and used in `SeydSession.send`.
     pub name: String,
     #[serde(default)]
-    /// Where the bytes come from: `rtsp://` or `rtp://` for video, `udp://` for
-    /// a sensor. Required for `video` and `sensor` channels without layers.
+    /// Where the bytes come from: `rtsp://` or `rtp://` for video, `udp://` or
+    /// `tcp://` for a sensor. The daemon listens on a sensor's address. Over UDP
+    /// a datagram is a message; over TCP each message is preceded by its length
+    /// as 4 bytes, most significant first. Required for `video` and `sensor` channels without layers.
     pub input: Option<String>,
     #[serde(default)]
-    /// Where a `command` channel delivers each driver message, as one UDP
-    /// datagram per message.
+    /// Where a `command` channel delivers each driver message. `udp://`: one
+    /// datagram per message. `tcp://`: the daemon connects to that address, and
+    /// again when the connection ends, and each message is preceded by its
+    /// length as 4 bytes, most significant first.
     pub output: Option<String>,
     #[serde(default = "default_codec")]
     /// A WebCodecs codec string for video (`avc1.42001f`, `hev1.…`, `mjpeg`);
@@ -168,10 +172,21 @@ pub struct Channel {
     #[serde(default)]
     pub delivery: Delivery,
     /// The largest message a `sensor` or `command` channel carries, in bytes;
-    /// larger ones are refused. 0 (the default) means 65507, which is also the
-    /// most, because the daemon's inputs and outputs are UDP datagrams.
+    /// larger ones are refused. 0 (the default) means 65507 over `udp://`, which
+    /// is also the most a datagram holds, and 1048576 (1 MiB) over `tcp://`,
+    /// where it can be at most 16777216 (16 MiB).
     #[serde(default)]
     pub max_message_bytes: u32,
+    /// Keep the last message of a `sensor` channel and give it to each pilot who
+    /// joins. For a map or a configuration that is published once.
+    #[serde(default)]
+    pub retain: bool,
+    /// Drop a driver message on a `command` channel that is more than this many
+    /// milliseconds old when it arrives, and report it as a `message-gap` with
+    /// reason `too-old`. 0 never drops. Not set, it is 2000 on an `every`
+    /// channel, and nothing is dropped on a `latest` one.
+    #[serde(default)]
+    pub max_age_ms: Option<u32>,
 }
 
 fn default_message_share() -> u32 {
@@ -181,7 +196,50 @@ fn default_message_share() -> u32 {
 /// The most payload one UDP datagram over IPv4 can hold.
 pub const MAX_UDP_MESSAGE: u32 = 65_507;
 
+/// How messages cross between the daemon and the robot's own programs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Endpoint {
+    Udp(String),
+    Tcp(String),
+}
+
+impl Endpoint {
+    fn parse(url: &str) -> anyhow::Result<Self> {
+        let u = url::Url::parse(url).map_err(|e| anyhow::anyhow!("{url:?}: {e}"))?;
+        let port = u
+            .port()
+            .ok_or_else(|| anyhow::anyhow!("{url:?}: port required"))?;
+        let addr = format!("{}:{port}", u.host_str().unwrap_or("127.0.0.1"));
+        match u.scheme() {
+            "udp" => Ok(Endpoint::Udp(addr)),
+            "tcp" => Ok(Endpoint::Tcp(addr)),
+            _ => anyhow::bail!("expected a udp:// or tcp:// url, got {url:?}"),
+        }
+    }
+}
+
 impl Channel {
+    /// The `input` of a sensor or the `output` of a command channel.
+    pub fn endpoint(&self) -> anyhow::Result<Endpoint> {
+        let url = match self.kind {
+            ChannelKind::Command => self.output.as_deref(),
+            _ => self.input.as_deref(),
+        };
+        Endpoint::parse(url.unwrap_or_default())
+            .map_err(|e| anyhow::anyhow!("channel {:?}: {e}", self.name))
+    }
+
+    /// `max_message_bytes` with the default for the channel's endpoint, so that
+    /// a pilot refuses a command the output could not pass on. 0 for video.
+    pub fn message_limit(&self) -> u32 {
+        match (self.max_message_bytes, self.endpoint()) {
+            _ if self.kind == ChannelKind::Video => 0,
+            (0, Ok(Endpoint::Tcp(_))) => seyd_core::channels::DEFAULT_MAX_MESSAGE_BYTES,
+            (0, _) => MAX_UDP_MESSAGE,
+            (n, _) => n,
+        }
+    }
+
     /// The channel's inputs as `(layer_id, url)`, lowest layer first. A
     /// single-`input` channel yields exactly one, at layer 0, so callers need no
     /// special case.
@@ -266,12 +324,15 @@ impl Config {
                     c.name
                 );
             }
-            if c.max_message_bytes > MAX_UDP_MESSAGE {
+            if c.retain && c.kind != ChannelKind::Sensor {
                 anyhow::bail!(
-                    "channel {:?}: `max_message_bytes` can be at most {MAX_UDP_MESSAGE}, the \
-                     most a UDP datagram holds",
+                    "channel {:?}: `retain` is for sensor channels; a command is never \
+                     repeated to the robot",
                     c.name
                 );
+            }
+            if c.max_age_ms.is_some() && c.kind != ChannelKind::Command {
+                anyhow::bail!("channel {:?}: `max_age_ms` is for command channels", c.name);
             }
             if !c.layers.is_empty() {
                 if c.kind != ChannelKind::Video {
@@ -337,7 +398,24 @@ impl Config {
                 ChannelKind::Command if c.output.is_none() => {
                     anyhow::bail!("channel {:?}: command needs `output`", c.name)
                 }
-                _ => {}
+                ChannelKind::Video => {}
+                ChannelKind::Sensor | ChannelKind::Command => {
+                    let (most, why) = match c.endpoint()? {
+                        Endpoint::Udp(_) => (
+                            MAX_UDP_MESSAGE,
+                            "the most a UDP datagram holds; use tcp:// for more",
+                        ),
+                        Endpoint::Tcp(_) => {
+                            (seyd_core::channels::LARGEST_MAX_MESSAGE_BYTES, "16 MiB")
+                        }
+                    };
+                    if c.max_message_bytes > most {
+                        anyhow::bail!(
+                            "channel {:?}: `max_message_bytes` can be at most {most}, {why}",
+                            c.name
+                        );
+                    }
+                }
             }
         }
         Ok(())
@@ -356,8 +434,13 @@ mod tests {
         cfg.validate().unwrap();
         let got: Vec<_> = cfg.channels.iter().map(|c| c.delivery).collect();
         use Delivery::{Every, Latest};
-        assert_eq!(got, [Latest, Every, Latest, Every]);
-        assert_eq!(cfg.channels[3].max_message_bytes, 4096);
+        assert_eq!(got, [Latest, Every, Latest, Latest, Every]);
+        let limits: Vec<_> = cfg.channels.iter().map(|c| c.message_limit()).collect();
+        assert_eq!(limits, [65_507, 65_507, 1 << 20, 65_507, 4096]);
+        assert!(cfg.channels[2].retain);
+        let tcp = |a: &str| Endpoint::Tcp(a.into());
+        assert_eq!(cfg.channels[2].endpoint().unwrap(), tcp("127.0.0.1:5005"));
+        assert_eq!(cfg.channels[4].endpoint().unwrap(), tcp("127.0.0.1:5011"));
     }
 
     #[test]
@@ -366,7 +449,14 @@ mod tests {
             let cfg: Config = toml::from_str(&MESSAGES.replacen(from, to, 1)).unwrap();
             cfg.validate().unwrap_err().to_string()
         };
-        assert!(refused("= 4096", "= 65508").contains("65507"));
+        assert!(refused("= 4096", "= 16777217").contains("16777216"));
+        let udp = "max_message_bytes = 65508\ninput = \"udp://127.0.0.1:5002\"";
+        assert!(refused("input = \"udp://127.0.0.1:5002\"", udp).contains("65507"));
+        assert!(refused("udp://127.0.0.1:5002", "http://127.0.0.1:5002").contains("tcp://"));
+        assert!(refused("udp://127.0.0.1:5002", "udp://127.0.0.1").contains("port"));
+        let command = |line| format!("kind   = \"command\"\n{line}");
+        assert!(refused("kind   = \"command\"", &command("retain = true")).contains("retain"));
+        assert!(refused("retain = true", "max_age_ms = 5").contains("max_age_ms"));
         assert!(refused("[agent]", "[agent]\nmessage_share = 0").contains("message_share"));
         let video = "kind = \"video\"\ndelivery = \"every\"";
         assert!(refused("kind  = \"sensor\"", video).contains("video"));

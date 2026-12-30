@@ -6,6 +6,7 @@
 
 pub mod rtp;
 pub mod rtsp;
+pub mod tcp;
 pub mod udp;
 
 use bytes::Bytes;

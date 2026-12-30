@@ -15,7 +15,7 @@ A Rust program can skip the C ABI and drive `seyd_core::Agent` directly. It is t
 The API is small:
 
 - **`AgentConfig`**: the robot's configuration, independent of where it came from. `robot_id`, `signal_url`, `credential_path`, `quic_port`, `ipv6`, `port_mapping`, `host_override`, `qos_profile`, `max_sessions`, `channels`, `agent_version`, `recovery_ladder`, `message_share` and `relay`. `AgentConfig::default()` carries the same defaults as `seydd.toml`.
-- **`ChannelSpec`**: one channel, with `id`, `kind`, `name`, `codec`, `fps`, optional simulcast `layers`, and for messages `delivery` and `max_message_bytes` ([Messages](/docs/robot/messages/)). Ids are what the pilot sees and what pushes and events refer to.
+- **`ChannelSpec`**: one channel, with `id`, `kind`, `name`, `codec`, `fps`, optional simulcast `layers`, and for messages `delivery`, `max_message_bytes`, `retain` and `max_age_ms` ([Messages](/docs/robot/messages/)). Ids are what the pilot sees and what pushes and events refer to.
 - **`Agent::start(cfg)`**: binds, discovers, announces, and returns `(Agent, Receiver<AgentEvent>)` once pilots may connect. The maintenance loop runs in the background until `stop()` or until the receiver is dropped.
 - **`push_video(channel, VideoFrame)`** and **`push_video_layer`**: hand an encoded picture to the engine. `VideoFrame` is `data`, `keyframe` and `capture_ts_us`. Never blocks; a frame that finds the slot full is dropped by admission control, and keyframes never are.
 - **`push_message(channel, &[u8])`**: a message on a sensor channel, to every pilot. Never blocks. An error means it was refused, because it is too large or the channel does not exist; `Ok` means accepted, not delivered.
@@ -44,7 +44,7 @@ The example installs no log subscriber, so the agent's own tracing is silent and
 
 - It builds `ChannelSpec`s from the TOML, one per `[[channel]]`, numbered from 1 in file order, and hands them to `Agent::start` inside an `AgentConfig`.
 - For each video channel it spawns one input task per simulcast layer and calls `push_video_layer` with every access unit; a single-input channel is layer 0. For each sensor channel it spawns a UDP listener and calls `push_message` per datagram.
-- Its event loop is daemon policy and nothing else: `Command` goes out as a UDP datagram to the channel's `output`; `RequestedConfig`, `RecoveryRequest`, `LayerChanged` and `MessageGap` become publisher-control JSON; `SessionStarted` and `SessionEnded` become `session` messages. Signaling events are ignored, because the agent has already handled them.
+- Its event loop is daemon policy and nothing else: `Command` goes out to the channel's `output`; `RequestedConfig`, `RecoveryRequest`, `LayerChanged` and `MessageGap` become publisher-control JSON; `SessionStarted` and `SessionEnded` become `session` messages. Signaling events are ignored, because the agent has already handled them.
 - Ctrl-C calls `agent.stop()`.
 
 Enrolment is the one thing the daemon does outside the agent today: `seydd enrol` posts the public key with a token, using `seyd_signal_client::Identity`, which is the same key file format every host reads.

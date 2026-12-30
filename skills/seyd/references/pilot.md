@@ -106,7 +106,7 @@ Events (`session.on(type, handler)` returns an unsubscribe):
 | `p2p-failed` | `{ reason, natReport, candidates, detail? }` | No session; `reason` is one of `no-candidates`, `all-candidates-timeout`, `cert-mismatch`, `token-rejected`, `pilot-udp-blocked`, `robot-offline`, `handshake-timeout`, `relay-unavailable` |
 | `frame` | `{ channel, frame }` | Only with `emitFrames`; already paced; close the frame |
 | `sensor` | `{ channel, seq, data, raw, sendTs }` | `data` is parsed JSON for codec `json` (`null` if unparsable); `raw` always |
-| `message-gap` | `{ channel, missed, reason }` | An `every` channel lost messages for good. `skipped`: sensor messages, this pilot was too slow. `not-sent`: your commands, the link died first; tell the operator, never resend by yourself |
+| `message-gap` | `{ channel, missed, reason }` | Messages lost for good. `skipped`: sensor messages, this pilot was too slow. `not-sent`: your commands, the link died first; tell the operator, never resend by yourself. `too-old`: the robot dropped your command because it came too late; same rule |
 | `link` | `{ state, rttMs, offsetUs, lossPct, degradedPicture }` | `good` / `degraded` (loss ≥ 1 %) / `poor` (≥ 5 %, or a lost keyframe) / `lost` |
 | `stats` | `PilotStats` | Every 500 ms; `transport` is `'p2p'` or `'relay'` |
 | `error` | `{ message, fatal }` | Decoder errors are non-fatal; control stream, denial, token refusal are fatal |

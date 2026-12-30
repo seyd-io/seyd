@@ -128,7 +128,8 @@ checkout). The key file format is shared by every host.
   log line. Those over about 1 kB share 20 % of the bitrate
   (`AgentConfig::message_share` in Rust, fixed in C and Python), and one that is
   overtaken by a newer one is skipped. A lost one is not sent again. Channels where every
-  message must arrive (`delivery: Delivery::Every`, up to `max_message_bytes`)
+  message must arrive (`delivery: Delivery::Every`), `retain` (the last message
+  goes to each pilot who joins) and `max_age_ms` (drop late commands)
   can be declared in Rust and in `seydd`, not in C or Python yet. In Rust,
   handle `MessageGap { signal_id, channel, missed, reason }`: those messages
   will not come.

@@ -66,6 +66,12 @@ pub enum ToPilot<'a> {
         publisher: &'a str,
     },
     AgentStats(serde_json::Value),
+    /// Commands this pilot sent were dropped on arrival (ADR 0013).
+    MessageGap {
+        ch: u8,
+        missed: u32,
+        reason: &'a str,
+    },
 }
 
 pub fn encode_line<T: Serialize>(msg: &T) -> String {

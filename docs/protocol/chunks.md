@@ -7,8 +7,8 @@ the semantics on top of it.
 
 `channel_id` 0 is reserved (control stream only, never appears in datagrams).
 Application channels are 1..255, declared by the agent in `welcome` and
-`announce` as `{id, kind, name, codec, fps, delivery, max_message_bytes}`; the
-last is left out when it is the default, 1 MiB. Kinds:
+`announce` as `{id, kind, name, codec, fps, delivery, max_message_bytes,
+retain}`; the last two are left out when they are the defaults, 1 MiB and false. Kinds:
 
 | kind | direction | carrier | notes |
 |---|---|---|---|
@@ -107,4 +107,14 @@ bytes 12+    payload
 * What the agent writes on streams is limited to a share of the bitrate and
   waits while video is queued (`message_share`, ADR 0013 §3). `message_kbps` in
   `agent-stats` is what it used.
+* A **`retain`** sensor channel uses streams for every message, whatever its
+  size, to a pilot that reads them. When such a pilot is admitted, the last
+  message is the first it gets, with its original `send_ts` and, on `latest`,
+  its original `seq`. It may arrive before `welcome`.
+* The agent drops a command older than the channel's age limit (2 s on `every`,
+  none on `latest`, unless configured) and says so with `message-gap` on the
+  control stream. Age is measured when the message starts to arrive:
+  `now - send_ts - min(t_receipt - t1)` over the last five `ping`s, so it leaves
+  out the clock offset and an ordinary trip. A pilot must therefore stamp
+  `send_ts` and `t1` from one clock.
 * These messages are not in `chunks_sent`, which measures datagram loss.

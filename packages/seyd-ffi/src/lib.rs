@@ -472,6 +472,8 @@ pub unsafe extern "C" fn seyd_channel_add(
             // Nor these (ADR 0013, step 5): every C channel is `latest`.
             delivery: Default::default(),
             max_message_bytes: 0,
+            retain: false,
+            max_age_ms: None,
         });
         if let Some(o) = out_channel_id.as_mut() {
             *o = id;

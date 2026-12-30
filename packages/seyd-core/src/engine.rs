@@ -8,7 +8,7 @@
 use crate::auth::TokenVerifier;
 use crate::channels::{ChannelKind, ChannelSpec, Delivery};
 use crate::control::{encode_line, FromPilot, ToPilot};
-use crate::messages::{self, Budget, GapReason, LastSeen, MessageError, Outbox, Slot};
+use crate::messages::{self, Budget, GapReason, LastSeen, MessageError, Outbox, PilotClock, Slot};
 use crate::packer::{self, FrameParams};
 use bytes::Bytes;
 use seyd_qos::abr::{AbrController, Sample as AbrSample};
@@ -54,8 +54,9 @@ pub enum Event {
         channel: u8,
         payload: Bytes,
     },
-    /// Messages on an `every` channel are missing and will not come (ADR 0013):
-    /// commands the pilot gave up on, or sensor messages one pilot did not get.
+    /// Messages are missing and will not come (ADR 0013): commands the pilot
+    /// gave up on or that were too old on arrival, or sensor messages one pilot
+    /// did not get.
     /// `signal_id` names the session.
     MessageGap {
         signal_id: String,
@@ -148,6 +149,16 @@ struct SessionState {
     /// The `latest` ones, for messages too large for a datagram.
     slots: HashMap<u8, Slot>,
     budget: Budget,
+    clock: PilotClock,
+    /// The newest command seen on each channel, by datagram or stream.
+    last: LastSeen,
+}
+
+/// The last message of a `retain` channel, for pilots who join later.
+struct Retained {
+    seq: u32,
+    send_ts: u32,
+    payload: Bytes,
 }
 
 #[derive(Default)]
@@ -441,6 +452,9 @@ struct Inner {
     pending_notify: Notify,
     frame_ids: HashMap<u8, AtomicU16>,
     seqs: HashMap<u8, AtomicU32>,
+    /// Held while a message on such a channel is handed out and while a pilot
+    /// joins, so that each gets every message once. Taken before `sessions`.
+    retained: Mutex<HashMap<u8, Retained>>,
     /// What messages on streams may use, per session.
     message_kbps: Arc<AtomicU32>,
     counters: Counters,
@@ -561,6 +575,7 @@ impl Engine {
             pending_notify: Notify::new(),
             frame_ids,
             seqs,
+            retained: Mutex::default(),
             message_kbps: Arc::default(),
             counters: Counters::default(),
             events,
@@ -683,6 +698,7 @@ impl Engine {
     /// One step under one lock, so a session revoked while its token was being
     /// checked is not started, and two pilots cannot take one free place.
     fn admit(&self, tid: u64, state: Arc<SessionState>) -> Result<(), &'static str> {
+        let retained = self.inner.retained.lock().unwrap();
         let mut pending = self.inner.pending.lock().unwrap();
         let mut sessions = self.inner.sessions.lock().unwrap();
         if !pending.contains_key(&state.signal_id) {
@@ -692,6 +708,13 @@ impl Engine {
             return Err("robot-busy");
         }
         pending.remove(&state.signal_id);
+        for (ch, m) in retained.iter() {
+            if let Some(o) = state.outboxes.get(ch) {
+                o.push(m.send_ts, &m.payload);
+            } else if let Some(s) = state.slots.get(ch) {
+                s.put(m.seq, m.send_ts, &m.payload);
+            }
+        }
         sessions.insert(tid, state);
         Ok(())
     }
@@ -829,7 +852,17 @@ impl Engine {
         if payload.len() > spec.message_limit() {
             return Err(too_large);
         }
+        let mut retained = spec.retain.then(|| self.inner.retained.lock().unwrap());
         let now = self.now_us() as u32;
+        let seq = self.inner.seqs[&channel].fetch_add(1, Ordering::Relaxed);
+        if let Some(r) = &mut retained {
+            let m = Retained {
+                seq,
+                send_ts: now,
+                payload: Bytes::copy_from_slice(payload),
+            };
+            r.insert(channel, m);
+        }
         let sessions: Vec<Arc<SessionState>> = {
             let s = self.inner.sessions.lock().unwrap();
             s.values().cloned().collect()
@@ -849,13 +882,16 @@ impl Engine {
 
         // The header has 16 bits for the length; no path takes even that much.
         let fits = u16::try_from(payload.len()).is_ok();
-        let seq = self.inner.seqs[&channel].fetch_add(1, Ordering::Relaxed);
         let dg = fits.then(|| packer::pack_message(channel, seq as u16, now, payload));
         let (mut sent, mut refused) = (false, false);
         for s in &by_datagram {
+            // The last message of a `retain` channel must arrive, however small.
             let slot = s.slots.get(&channel);
             let result = match &dg {
-                Some(_) if slot.is_some() && payload.len() > messages::MAX_IN_DATAGRAM => {
+                Some(_)
+                    if slot.is_some()
+                        && (spec.retain || payload.len() > messages::MAX_IN_DATAGRAM) =>
+                {
                     Err(SendError::TooLarge)
                 }
                 Some(dg) => s.transport.send_datagram(dg.clone()),
@@ -934,7 +970,7 @@ impl Engine {
 
     /// Accept the driver's command streams until the session ends; aborting it
     /// aborts every reader, so nothing arrives after `SessionEnded`.
-    async fn read_commands(self, st: Arc<SessionState>, last: LastSeen) {
+    async fn read_commands(self, st: Arc<SessionState>) {
         let Some(mut streams) = st.transport.take_streams() else {
             return;
         };
@@ -950,7 +986,7 @@ impl Engine {
                 s = streams.recv() => {
                     let Some(s) = s else { break };
                     if readers.len() < most {
-                        readers.spawn(self.clone().read_command_stream(st.clone(), s, last.clone()));
+                        readers.spawn(self.clone().read_command_stream(st.clone(), s));
                     }
                 }
                 Some(_) = readers.join_next() => {}
@@ -963,7 +999,6 @@ impl Engine {
         self,
         st: Arc<SessionState>,
         mut stream: seyd_transport::StreamReceiver,
-        last: LastSeen,
     ) {
         let Some(id) = messages::read_channel(&mut stream).await else {
             return;
@@ -974,29 +1009,55 @@ impl Engine {
         };
         let limit = ch.message_limit();
         while let Some(m) = messages::read_message(&mut stream, limit).await {
-            // Held until the host has the command, so two streams of one
-            // channel cannot hand theirs over in the wrong order.
-            let mut last = last.lock().await;
-            let seen = last.get(&id).copied();
+            if !self.deliver_command(&st, ch, m, true).await {
+                return;
+            }
+        }
+    }
+
+    /// Hand one command to the host, unless it was overtaken or is too old.
+    /// `false` when the host is gone.
+    async fn deliver_command(
+        &self,
+        st: &SessionState,
+        ch: &ChannelSpec,
+        m: messages::Message,
+        numbered: bool,
+    ) -> bool {
+        // Held until the host has the command, so two readers of one channel
+        // cannot hand theirs over in the wrong order.
+        let mut last = st.last.lock().await;
+        if numbered {
+            let seen = last.get(&ch.id).copied();
             let missed = match ch.delivery {
                 Delivery::Every => messages::skipped(seen.unwrap_or(0), m.seq),
                 Delivery::Latest => messages::newer(seen, m.seq).then_some(0),
             };
-            let Some(missed) = missed else {
-                continue;
-            };
-            last.insert(id, m.seq);
+            let Some(missed) = missed else { return true };
+            last.insert(ch.id, m.seq);
             if missed > 0 {
-                self.gap(&st, id, missed, GapReason::Skipped);
-            }
-            let command = Event::Command {
-                channel: id,
-                payload: m.payload,
-            };
-            if self.inner.events.send(command).await.is_err() {
-                return;
+                self.gap(st, ch.id, missed, GapReason::Skipped);
             }
         }
+        if let Some(limit) = ch.age_limit_ms() {
+            let begun = m.begun.duration_since(self.inner.epoch).as_micros() as u64;
+            let age = st.clock.age_ms(m.send_ts, begun);
+            if age.is_some_and(|age| age > limit) {
+                let reason = GapReason::TooOld;
+                self.gap(st, ch.id, 1, reason);
+                let _ = st.lines.send(encode_line(&ToPilot::MessageGap {
+                    ch: ch.id,
+                    missed: 1,
+                    reason: reason.as_str(),
+                }));
+                return true;
+            }
+        }
+        let command = Event::Command {
+            channel: ch.id,
+            payload: m.payload,
+        };
+        self.inner.events.send(command).await.is_ok()
     }
 
     /// Accept sessions from the endpoint forever.
@@ -1248,6 +1309,8 @@ impl Engine {
             outboxes: self.outboxes(streams),
             slots: self.slots(streams),
             budget: Budget::new(self.inner.message_kbps.clone()),
+            clock: PilotClock::default(),
+            last: LastSeen::default(),
         });
         if let Err(reason) = self.admit(tid, state.clone()) {
             return refuse(&transport, &mut writer, &remote, reason).await;
@@ -1292,13 +1355,9 @@ impl Engine {
             }
         });
 
-        // The newest command seen on each channel, by datagram or stream.
-        let last = LastSeen::default();
-
         // Datagram task: command channels from the driver.
         let engine = self.clone();
         let st = state.clone();
-        let newest = last.clone();
         let dg_task = tokio::spawn(async move {
             let Some(mut rx) = st.transport.take_datagrams() else {
                 return;
@@ -1319,23 +1378,18 @@ impl Engine {
                 if ch.kind != ChannelKind::Command || st.role != Role::Driver {
                     continue;
                 }
-                // Held until the host has it, as for streams.
-                let mut last = newest.lock().await;
-                if ch.delivery == Delivery::Latest {
-                    let seq = u32::from(h.frame_id);
-                    if !messages::newer(last.get(&ch.id).copied(), seq) {
-                        continue; // overtaken by a newer one
-                    }
-                    last.insert(ch.id, seq);
+                let m = messages::Message {
+                    seq: u32::from(h.frame_id),
+                    send_ts: h.send_ts,
+                    begun: Instant::now(),
+                    payload: Bytes::copy_from_slice(payload),
+                };
+                // An `every` command in a datagram is from an older pilot, whose
+                // numbers are not the stream's.
+                let numbered = ch.delivery == Delivery::Latest;
+                if !engine.deliver_command(&st, ch, m, numbered).await {
+                    return;
                 }
-                let _ = engine
-                    .inner
-                    .events
-                    .send(Event::Command {
-                        channel: h.channel_id,
-                        payload: Bytes::copy_from_slice(payload),
-                    })
-                    .await;
             }
         });
 
@@ -1354,7 +1408,7 @@ impl Engine {
                 );
             })
         };
-        let inbox_task = tokio::spawn(self.clone().read_commands(state.clone(), last.clone()));
+        let inbox_task = tokio::spawn(self.clone().read_commands(state.clone()));
 
         // Stats task: 1 Hz agent-stats.
         let engine = self.clone();
@@ -1406,6 +1460,7 @@ impl Engine {
                     let Some(line) = line else { break };
                     match serde_json::from_str::<FromPilot>(&line) {
                         Ok(FromPilot::Ping { t1 }) => {
+                            state.clock.ping(t1, self.now_us());
                             let _ = state.lines.send(encode_line(&ToPilot::Pong { t1, t2: self.now_us() }));
                         }
                         Ok(FromPilot::Loss { ch, .. }) => {
@@ -2040,6 +2095,8 @@ mod admission_tests {
             max_bitrate_kbps: 0,
             delivery: Delivery::Latest,
             max_message_bytes: 0,
+            retain: false,
+            max_age_ms: None,
         };
         let every = |c: ChannelSpec| ChannelSpec {
             delivery: Delivery::Every,
@@ -2055,6 +2112,14 @@ mod admission_tests {
                 ch(3, ChannelKind::Sensor, "position"),
                 every(ch(4, ChannelKind::Sensor, "log")),
                 every(ch(5, ChannelKind::Command, "mode")),
+                ChannelSpec {
+                    retain: true,
+                    ..ch(6, ChannelKind::Sensor, "map")
+                },
+                ChannelSpec {
+                    retain: true,
+                    ..every(ch(7, ChannelKind::Sensor, "config"))
+                },
             ],
             profile: &seyd_qos::BALANCED,
             max_sessions: max,
@@ -2626,5 +2691,153 @@ mod admission_tests {
         assert_eq!(e.inner.message_kbps.load(Ordering::Relaxed), 100);
         let (e, _rx) = engine_with(None, 4, false);
         assert_eq!(e.inner.message_kbps.load(Ordering::Relaxed), 3000);
+    }
+
+    /// As `stream_pilot`, with the stream frames that came before `welcome`,
+    /// which may overtake it and which a pilot keeps for after.
+    async fn join(e: &Engine, tid: u64, session: &str, role: Role) -> (Ws, VecDeque<Bytes>) {
+        e.expect_pilot(session, role);
+        let hello = json!({"type":"hello","proto":2,"session_id":session,"streams":1});
+        let mut ws = connect(e, tid, hello).await;
+        let mut early = VecDeque::new();
+        let read = async {
+            loop {
+                let Some(Ok(Message::Binary(b))) = ws.next().await else {
+                    continue;
+                };
+                match b[0] {
+                    3 => early.push_back(b.slice(1..)),
+                    2 if b.starts_with(b"\x02{\"type\":\"welcome\"") => return,
+                    _ => {}
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(8), read)
+            .await
+            .expect("no welcome");
+        (ws, early)
+    }
+
+    /// What arrives on streams until `bytes` have: (channel, seq, payload),
+    /// for one message per stream.
+    async fn on_streams(
+        (ws, early): &mut (Ws, VecDeque<Bytes>),
+        bytes: usize,
+    ) -> Vec<(u8, u32, Vec<u8>)> {
+        let mut streams: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
+        while streams.values().map(Vec::len).sum::<usize>() < bytes {
+            let f = match early.pop_front() {
+                Some(f) => f,
+                None => frame(ws, 3).await,
+            };
+            let s = streams.entry(f[..4].to_vec()).or_default();
+            s.extend_from_slice(&f[5..]);
+        }
+        let mut got: Vec<_> = streams
+            .into_values()
+            .filter(|b| !b.is_empty()) // the end of an earlier one
+            .map(|b| {
+                let seq = u32::from_be_bytes(b[2..6].try_into().unwrap());
+                (b[1], seq, b[14..].to_vec())
+            })
+            .collect();
+        got.sort();
+        got
+    }
+
+    #[tokio::test]
+    async fn a_late_pilot_gets_the_last_message_of_a_retained_channel() {
+        let (e, mut rx) = unhurried(100_000);
+        // Published before anyone is there, the old map replaced by a new one.
+        e.push_message(6, b"old map").unwrap();
+        e.push_message(6, &[8; 50_000]).unwrap();
+        e.push_message(7, b"config").unwrap();
+        e.push_message(3, b"not retained").unwrap();
+        let bytes = 14 + 50_000 + 14 + 6;
+        let want = vec![(6, 1, vec![8; 50_000]), (7, 1, b"config".to_vec())];
+        let mut a = join(&e, 1, "a", Role::Driver).await;
+        assert_eq!(on_streams(&mut a, bytes).await, want);
+        // Commands are not kept, for the next session or any other.
+        let photo = [vec![1, 5], message(1, b"photo")].concat();
+        piece(&mut a.0, 1, 0, &photo).await;
+        assert_eq!(command(event(&mut rx).await), (5, b"photo".to_vec()));
+        drop(a);
+        assert!(matches!(event(&mut rx).await, Event::SessionEnded { .. }));
+        let mut b = join(&e, 2, "b", Role::Driver).await;
+        assert_eq!(on_streams(&mut b, bytes).await, want);
+        while let Ok(e) = rx.try_recv() {
+            assert!(!matches!(e, Event::Command { .. }), "replayed: {e:?}");
+        }
+        // One already there gets the next one on a stream too, small as it is.
+        e.push_message(6, b"new").unwrap();
+        assert_eq!(on_streams(&mut b, 17).await, [(6, 2, b"new".to_vec())]);
+    }
+
+    #[tokio::test]
+    async fn a_pilot_joining_while_messages_flow_misses_none_and_gets_none_twice() {
+        let (e, _rx) = unhurried(100_000);
+        let pusher = e.clone();
+        let push = tokio::spawn(async move {
+            for i in 1..=400u32 {
+                pusher.push_message(7, &i.to_be_bytes()).unwrap();
+                tokio::time::sleep(Duration::from_micros(500)).await;
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (mut ws, mut early) = join(&e, 1, "s", Role::Observer).await;
+        push.await.unwrap();
+        let mut data: Vec<u8> = Vec::new();
+        let mut got: Vec<u32> = Vec::new();
+        while got.last() != Some(&400) {
+            // Channel 6 has nothing to send, so this is the one stream.
+            let f = match early.pop_front() {
+                Some(f) => f,
+                None => frame(&mut ws, 3).await,
+            };
+            data.extend_from_slice(&f[5..]);
+            got = data
+                .get(2..)
+                .unwrap_or_default()
+                .chunks_exact(16)
+                .map(|m| u32::from_be_bytes(m[12..].try_into().unwrap()))
+                .collect();
+        }
+        assert!(got[0] > 1, "the pilot was not late");
+        assert!(got.windows(2).all(|w| w[1] == w[0] + 1), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn a_command_too_old_on_arrival_is_dropped_and_both_ends_are_told() {
+        let (e, mut rx) = engine(None, 4);
+        let mut ws = stream_pilot(&e, 1, "s", Role::Driver).await;
+        let now = 5_000_000u64; // the pilot's clock
+        say(&mut ws, json!({"type":"ping","t1":now})).await;
+        hear(&mut ws, &["pong"]).await;
+        let at = |seq, us: u64, text: &[u8]| {
+            let mut m = message(seq, text);
+            m[4..8].copy_from_slice(&(us as u32).to_be_bytes());
+            m
+        };
+        piece(&mut ws, 1, 0, &[1, 5]).await;
+        piece(&mut ws, 1, 0, &at(1, now - 2_500_000, b"late")).await;
+        piece(&mut ws, 1, 0, &at(2, now - 1_000_000, b"in time")).await;
+        match event(&mut rx).await {
+            Event::MessageGap {
+                channel: 5,
+                missed: 1,
+                reason: GapReason::TooOld,
+                ..
+            } => {}
+            e => panic!("{e:?}"),
+        }
+        assert_eq!(command(event(&mut rx).await), (5, b"in time".to_vec()));
+        let (told, _) = hear(&mut ws, &["message-gap"]).await;
+        let want = json!({"type":"message-gap","ch":5,"missed":1,"reason":"too-old"});
+        assert_eq!(told, want);
+        // `latest` has no limit unless it sets one.
+        let mut dg = vec![1u8];
+        dg.extend_from_slice(&packer::pack_message(2, 1, (now - 4_000_000) as u32, b"go"));
+        ws.send(Message::Binary(dg.into())).await.unwrap();
+        assert_eq!(command(event(&mut rx).await), (2, b"go".to_vec()));
     }
 }

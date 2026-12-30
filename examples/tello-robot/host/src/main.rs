@@ -263,6 +263,8 @@ async fn main() -> anyhow::Result<()> {
             max_bitrate_kbps: 4000, // the drone's level 5 (ADR 0011)
             delivery: Default::default(),
             max_message_bytes: 0,
+            retain: false,
+            max_age_ms: None,
         },
         ChannelSpec {
             id: 2,
@@ -274,6 +276,8 @@ async fn main() -> anyhow::Result<()> {
             max_bitrate_kbps: 0,
             delivery: Default::default(),
             max_message_bytes: 0,
+            retain: false,
+            max_age_ms: None,
         },
         ChannelSpec {
             id: 3,
@@ -285,6 +289,8 @@ async fn main() -> anyhow::Result<()> {
             max_bitrate_kbps: 0,
             delivery: Default::default(),
             max_message_bytes: 0,
+            retain: false,
+            max_age_ms: None,
         },
     ];
     let (agent, mut events) = Agent::start(AgentConfig {
