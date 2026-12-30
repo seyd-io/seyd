@@ -34,7 +34,8 @@ name   = "ptz"
 output = "udp://127.0.0.1:5004"
 codec  = "json"
 # delivery = "every"                            # each message arrives, in order; the default is "latest"
-# max_message_bytes = 4096                       # larger ones are refused; 65507 unless set
+# max_message_bytes = 4096                       # larger ones are refused; 65507 unless set, 1 MiB over tcp://
+# max_age_ms = 2000                              # drop an older command; the default on "every"
 
 [publisher_control]
 udp = "127.0.0.1:5003"
@@ -156,10 +157,20 @@ observers are dropped. The daemon prepends nothing.
 **Sensor input** (`kind="sensor" input=`): each UDP datagram received becomes
 one sensor message to every connected pilot.
 
+**TCP.** Both also take `tcp://host:port`, for messages a datagram cannot hold.
+Each message is preceded by its length as a u32 in network byte order. For an
+`input` the daemon listens and any number of programs connect; a length over
+`max_message_bytes` closes that connection. For an `output` the daemon connects,
+retrying every 500 ms, and closes a connection that takes no bytes for 2 s. A
+message cut off by a close is to be discarded. A command is never kept for a
+program that is not there: it is dropped, and reported on the publisher-control
+port as `message-gap` with reason `undelivered` and no `session_id`.
+
 **Delivery** (ADR 0013). `delivery = "every"` on a sensor or command channel
 makes each message arrive, once and in order, while the session lives;
 `"latest"`, the default, does not send a lost message again. Never use `every`
-for motion. `max_message_bytes` is at most 65507, one UDP datagram; the pilot is
+for motion. `max_message_bytes` is at most 65507 over `udp://`, one datagram, and
+16 MiB over `tcp://`, where it is 1 MiB unless set; the pilot is
 told the limit and refuses a larger command. A sensor message over the limit is
 dropped and the first one is logged. The same goes for one over a QUIC datagram
 (about 1 kB) while a pilot older than ADR 0013 is connected; the others get it.
@@ -169,8 +180,13 @@ bitrate messages may use beside video: those on `every` channels and those too
 large for a datagram. The rate is per session, at least 100 kbps, follows the
 link down, and is everything when there is no video channel.
 
-`message-gap` on the publisher-control port says that messages on an `every`
-channel are missing and will not come. `skipped`: commands the pilot gave up on.
+`retain = true` on a sensor channel keeps its last message in memory and gives it
+to each pilot who joins. `max_age_ms` on a command channel drops a command that
+is older than that on arrival: 2000 unless set on `every`, off on `latest`, and
+0 turns it off.
+
+`message-gap` on the publisher-control port says that messages are missing and
+will not come. `too-old`: a command was over `max_age_ms`; the pilot is told too. `skipped`: commands the pilot gave up on.
 `overflow`: a pilot was too slow and its queue of sensor messages was discarded;
 other pilots are not affected. `session-ended`: a session ended with sensor
 messages still waiting.
@@ -188,7 +204,8 @@ object per datagram, fire-and-forget:
 {"type": "recovery-request", "channel": 1, "kind": "idr", "reason": "pilot-loss"}
 {"type": "layer", "channel": 1, "layer": 0, "name": "low", "reason": "down"}
 {"type": "session", "state": "started"|"ended", "session_id": "…", "role": "driver"|"observer", "sessions": 1}
-{"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"}
+{"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"|"too-old"}
+{"type": "message-gap", "channel": 4, "missed": 1, "reason": "undelivered"}
 ```
 
 `video-config` is sent once at start (`reason: "profile"`), whenever the QoS

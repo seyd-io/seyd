@@ -27,7 +27,7 @@ export type EngineEvent =
   | { t: 'welcome'; sessionId: string; role: 'driver' | 'observer'; channels: ChannelInfo[]; qos: QosInfo; pathLabel: string; transport: 'p2p' | 'relay' }
   | { t: 'relaying'; failure: P2pFailure }
   | { t: 'sensor'; channelId: number; seq: number; raw: Uint8Array; sendTs: number }
-  | { t: 'message-gap'; channelId: number; missed: number; reason: 'skipped' | 'not-sent' }
+  | { t: 'message-gap'; channelId: number; missed: number; reason: 'skipped' | 'not-sent' | 'too-old' }
   /** Bytes of an `every` channel's queue that were sent or given up. */
   | { t: 'message-settled'; channelId: number; bytes: number }
   /** The largest message that fits in a datagram now. */
@@ -272,6 +272,9 @@ export class Engine {
         this.qos = (m.qos as QosInfo) ?? this.qos;
         this.qosPublisher = (m.publisher as string) ?? null;
         this.applyQos();
+        break;
+      case 'message-gap':
+        if (m.reason === 'too-old') this.sink({ t: 'message-gap', channelId: Number(m.ch), missed: Number(m.missed), reason: 'too-old' });
         break;
       case 'agent-stats':
         this.stats.noteAgentStats(m as never);

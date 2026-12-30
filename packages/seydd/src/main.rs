@@ -5,16 +5,17 @@
 //! The daemon is a *host* of [`seyd_core::Agent`] (ADR 0004): the agent owns
 //! discovery, transport, sessions, signaling and certificate maintenance, and
 //! seydd supplies the parts that are specific to running as a daemon — TOML
-//! configuration, RTSP/RTP and UDP inputs, UDP command sinks, and the UDP
+//! configuration, RTSP/RTP, UDP and TCP inputs, command outputs, and the UDP
 //! publisher-control channel. `seyd-ffi` hosts the same agent differently.
 
 mod config;
 mod enrol;
 mod input;
+mod output;
 mod publisher_control;
 
 use clap::Parser;
-use config::{ChannelKind, Config};
+use config::{ChannelKind, Config, Endpoint};
 use seyd_core::channels::{ChannelKind as CoreKind, ChannelSpec};
 use seyd_core::{Agent, AgentConfig, AgentEvent, VideoFrame};
 use std::collections::HashMap;
@@ -145,13 +146,9 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
             layers: c.layer_specs(),
             max_bitrate_kbps: c.max_bitrate_kbps,
             delivery: c.delivery,
-            // Stated even when it is the default, so that a pilot refuses a
-            // command the UDP output could not pass on.
-            max_message_bytes: match (c.kind, c.max_message_bytes) {
-                (ChannelKind::Video, _) => 0,
-                (_, 0) => config::MAX_UDP_MESSAGE,
-                (_, n) => n,
-            },
+            max_message_bytes: c.message_limit(),
+            retain: c.retain,
+            max_age_ms: c.max_age_ms,
         })
         .collect();
 
@@ -206,10 +203,14 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
             }
             CoreKind::Sensor => {
                 let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-                tokio::spawn(input::udp::run(
-                    input::udp::addr_from_url(c.input.as_deref().unwrap())?,
-                    tx,
-                ));
+                match c.endpoint()? {
+                    Endpoint::Udp(addr) => {
+                        tokio::spawn(input::udp::run(addr, tx));
+                    }
+                    Endpoint::Tcp(addr) => {
+                        tokio::spawn(input::tcp::run(addr, spec.message_limit(), tx));
+                    }
+                }
                 let agent = agent.clone();
                 let id = spec.id;
                 tokio::spawn(async move {
@@ -228,16 +229,28 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
         }
     }
 
-    // ── outputs: command UDP sinks and publisher control ─────────────────
+    // ── outputs: command sinks and publisher control ─────────────────
     let out_sock = std::net::UdpSocket::bind("0.0.0.0:0")?;
     out_sock.set_nonblocking(true)?;
-    let mut command_targets: HashMap<u8, String> = HashMap::new();
+    let out_sock = std::sync::Arc::new(out_sock);
+    // Commands an output accepted and then could not deliver: (channel, how many).
+    let (lost_tx, mut lost) = tokio::sync::mpsc::unbounded_channel::<(u8, u32)>();
+    let mut outputs: HashMap<u8, output::Output> = HashMap::new();
     for spec in specs.iter().filter(|s| s.kind == CoreKind::Command) {
         let c = &cfg.channels[(spec.id - 1) as usize];
-        command_targets.insert(
-            spec.id,
-            input::udp::addr_from_url(c.output.as_deref().unwrap())?,
-        );
+        let out = match c.endpoint()? {
+            Endpoint::Udp(addr) => output::Output::Udp {
+                sock: out_sock.clone(),
+                addr,
+            },
+            Endpoint::Tcp(addr) => {
+                let (lost, id) = (lost_tx.clone(), spec.id);
+                output::Output::tcp(addr, spec.message_limit(), move |n| {
+                    let _ = lost.send((id, n));
+                })
+            }
+        };
+        outputs.insert(spec.id, out);
     }
     let publisher = publisher_control::PublisherControl::new(
         cfg.publisher_control.as_ref().map(|p| p.udp.as_str()),
@@ -263,10 +276,8 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
                         publisher.send(&serde_json::json!({"type":"session","state":"ended","session_id":signal_id,"sessions":agent.session_count()}));
                     }
                     AgentEvent::Command { channel, payload } => {
-                        if let Some(t) = command_targets.get(&channel) {
-                            if let Err(e) = out_sock.send_to(&payload, t) {
-                                tracing::warn!(channel, bytes = payload.len(), error = %e, "command output failed");
-                            }
+                        if outputs.get(&channel).is_some_and(|o| !o.send(payload)) {
+                            let _ = lost_tx.send((channel, 1));
                         }
                     }
                     AgentEvent::MessageGap { signal_id, channel, missed, reason } => {
@@ -288,6 +299,10 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
                     | AgentEvent::SignalDisconnected
                     | AgentEvent::NatReport(_) => {}
                 }
+            }
+            Some((channel, missed)) = lost.recv() => {
+                tracing::warn!(channel, missed, "commands not delivered to the output");
+                publisher.send(&serde_json::json!({"type":"message-gap","channel":channel,"missed":missed,"reason":"undelivered"}));
             }
             _ = tokio::signal::ctrl_c() => { tracing::info!("shutting down"); break; }
         }

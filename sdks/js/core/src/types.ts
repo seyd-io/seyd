@@ -17,6 +17,13 @@ export interface ChannelInfo {
   delivery?: Delivery;
   /** The largest message the channel carries, in bytes; absent means 1 MiB. */
   max_message_bytes?: number;
+  /**
+   * The robot keeps the last message of this sensor channel and sends it to each
+   * pilot who joins, so the first `sensor` event may be about something that
+   * was published long ago. `sendTs` wraps after 71 minutes and cannot say how
+   * long; put the time in the message if it matters.
+   */
+  retain?: boolean;
 }
 
 /** How a sensor or command channel delivers; set by the robot. See `ChannelInfo.delivery`. */
@@ -160,7 +167,7 @@ export interface VideoFrameEvent {
   frame: VideoFrame;
 }
 
-/** Messages on an `every` channel are missing and will not come (ADR 0013). */
+/** Messages are missing and will not come (ADR 0013). */
 export interface MessageGapEvent {
   channel: ChannelInfo;
   /** How many. */
@@ -169,8 +176,10 @@ export interface MessageGapEvent {
    * `skipped`: the robot discarded sensor messages this pilot was too slow to
    * take. `not-sent`: commands given to `send` had not left the browser when
    * the session, or the stream they were on, ended. They are not sent later.
+   * `too-old`: the robot dropped a command that took longer to arrive than the
+   * channel allows, two seconds unless it says otherwise. It was not acted on.
    */
-  reason: 'skipped' | 'not-sent';
+  reason: 'skipped' | 'not-sent' | 'too-old';
 }
 
 export interface SensorEvent {
@@ -193,7 +202,7 @@ export interface SessionEvents {
   relay: { failure: P2pFailure };
   frame: VideoFrameEvent;
   sensor: SensorEvent;
-  /** Messages on an `every` channel are missing: sensor messages the robot gave up on, or your own commands. */
+  /** Messages are missing: sensor messages the robot gave up on, or your own commands. */
   'message-gap': MessageGapEvent;
   link: LinkQuality;
   stats: PilotStats;

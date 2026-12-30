@@ -210,7 +210,7 @@ seyd/
 ├── docs/                      # ADRs (docs/adr/), protocol contracts (docs/protocol/), the hand-written docs the site imports
 ├── .github/                   # CI (the verification set below), Dependabot, issue templates
 ├── examples/demo-robot/       # the Hikvision PTZ demo as a customer program
-├── examples/messages-robot/   # a seydd.toml with both kinds of message delivery (ADR 0013); parsed by seydd's tests
+├── examples/messages-robot/   # a seydd.toml with every kind of message channel (ADR 0013), parsed by seydd's tests, and robot.py, the program behind its TCP channels
 ├── examples/tello-robot/      # the Tello drone demo: tello.py (protocol), h264rtp.py (Annex B → RTP), bridge.py, fake_tello.py; host/ = the same robot as a native Rust host of seyd-core (workspace member)
 ├── sim/                       # robot simulation — NOT part of Seyd
 │   ├── video-source.sh        # FFmpeg webcam → RTP/H.264 UDP :5000 (owns encoder settings; intra refresh by default)

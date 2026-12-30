@@ -66,6 +66,28 @@ pub struct ChannelSpec {
     /// by the receiver. Capped at [`LARGEST_MAX_MESSAGE_BYTES`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub max_message_bytes: u32,
+    /// Sensor channels only: keep the last message and give it to each pilot
+    /// who joins, for a map or a configuration published once. Messages on such
+    /// a channel go on streams whatever their size, so that the last one always
+    /// arrives. A pilot older than ADR 0013 is not given it on joining. A
+    /// command is never kept.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub retain: bool,
+    /// Command channels only: drop a command that is more than this many
+    /// milliseconds old when it starts to arrive, and report it as
+    /// [`GapReason::TooOld`](crate::GapReason::TooOld). `Some(0)` never drops;
+    /// `None` means [`DEFAULT_EVERY_MAX_AGE_MS`] on an `every` channel and never
+    /// on a `latest` one. Local to the agent: not announced.
+    #[serde(default, skip_serializing)]
+    pub max_age_ms: Option<u32>,
+}
+
+/// How old a command on an `every` channel may be when it sets no
+/// [`ChannelSpec::max_age_ms`].
+pub const DEFAULT_EVERY_MAX_AGE_MS: u32 = 2_000;
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -73,6 +95,15 @@ fn is_zero(n: &u32) -> bool {
 }
 
 impl ChannelSpec {
+    /// The age limit in force for commands, or `None` for no limit.
+    pub fn age_limit_ms(&self) -> Option<u32> {
+        let default = match self.delivery {
+            Delivery::Every => DEFAULT_EVERY_MAX_AGE_MS,
+            Delivery::Latest => 0,
+        };
+        Some(self.max_age_ms.unwrap_or(default)).filter(|&ms| ms > 0)
+    }
+
     /// The size limit in force, with the default and the cap applied.
     pub fn message_limit(&self) -> usize {
         match self.max_message_bytes {

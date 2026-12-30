@@ -283,8 +283,8 @@ export class SeydSession {
    * one over about 1 kB, which takes longer, is skipped if a newer one is sent
    * before its turn. On an `every` channel
    * each one arrives, once and in order, while the session lives; those that
-   * had not left when it ended are reported by `message-gap` and are not sent
-   * later. Arrival at the robot is not proof that it acted: show the state the
+   * had not left when it ended, and those the robot dropped because they were
+   * too old on arrival, are reported by `message-gap` and are not sent later. Arrival at the robot is not proof that it acted: show the state the
    * robot reports on a sensor channel, not the button.
    *
    * @returns `false`, with nothing sent, when the session is not `connected`,

@@ -34,7 +34,7 @@ pub enum MessageError {
     TooLarge { channel: u8, len: usize },
 }
 
-/// Why messages on an `every` channel are missing.
+/// Why messages are missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GapReason {
     /// The pilot discarded commands it had already numbered, so they will
@@ -45,16 +45,20 @@ pub enum GapReason {
     Overflow,
     /// The session ended with sensor messages still waiting to be sent.
     SessionEnded,
+    /// A command was older than the channel's `max_age_ms` when it arrived, and
+    /// was dropped. The pilot is told too.
+    TooOld,
 }
 
 impl GapReason {
-    /// The name used in `seydd`'s events: `skipped`, `overflow` or
-    /// `session-ended`.
+    /// The name used in `seydd`'s events: `skipped`, `overflow`,
+    /// `session-ended` or `too-old`.
     pub fn as_str(self) -> &'static str {
         match self {
             GapReason::Skipped => "skipped",
             GapReason::Overflow => "overflow",
             GapReason::SessionEnded => "session-ended",
+            GapReason::TooOld => "too-old",
         }
     }
 }
@@ -373,9 +377,47 @@ async fn write(
         .await
 }
 
+/// How old a command is, by the pilot's own clock.
+///
+/// The agent never learns the offset between the clocks, only how far behind
+/// its own the pilot's reads when a `ping` arrives: the offset plus the trip.
+/// The least of the last few is the trip at its fastest, so an age is measured
+/// from there. After a stall the pings held up arrive in a burst behind the
+/// ones from before it, which is why the last one is not enough. A pilot whose
+/// clock stopped, a laptop that slept, is right again after as many pings.
+#[derive(Default)]
+pub(crate) struct PilotClock {
+    behind: Mutex<VecDeque<i64>>,
+}
+
+/// One a second.
+const PINGS_KEPT: usize = 5;
+
+impl PilotClock {
+    pub(crate) fn ping(&self, t1: u64, now_us: u64) {
+        let mut b = self.behind.lock().unwrap();
+        b.push_back(now_us.wrapping_sub(t1) as i64);
+        if b.len() > PINGS_KEPT {
+            b.pop_front();
+        }
+    }
+
+    /// Milliseconds since `send_ts`, beyond an ordinary trip. `None` before the
+    /// first ping.
+    pub(crate) fn age_ms(&self, send_ts: u32, now_us: u64) -> Option<u32> {
+        let behind = *self.behind.lock().unwrap().iter().min()?;
+        let pilot_now = now_us.wrapping_sub(behind as u64) as u32;
+        let age_us = pilot_now.wrapping_sub(send_ts) as i32;
+        Some(age_us.max(0) as u32 / 1000)
+    }
+}
+
 /// A message read from a stream.
 pub(crate) struct Message {
     pub(crate) seq: u32,
+    pub(crate) send_ts: u32,
+    /// When it started to arrive. A large one is not old for being large.
+    pub(crate) begun: Instant,
     pub(crate) payload: Bytes,
 }
 
@@ -391,7 +433,9 @@ pub(crate) async fn read_channel(r: &mut StreamReceiver) -> Option<u8> {
 pub(crate) async fn read_message<R: AsyncRead + Unpin>(r: &mut R, limit: usize) -> Option<Message> {
     let mut head = [0u8; MESSAGE_HEADER];
     r.read_exact(&mut head).await.ok()?;
+    let begun = Instant::now();
     let seq = u32::from_be_bytes(head[0..4].try_into().unwrap());
+    let send_ts = u32::from_be_bytes(head[4..8].try_into().unwrap());
     let len = u32::from_be_bytes(head[8..12].try_into().unwrap()) as usize;
     if len > limit {
         tracing::warn!(len, limit, "message over the channel's limit refused");
@@ -402,6 +446,8 @@ pub(crate) async fn read_message<R: AsyncRead + Unpin>(r: &mut R, limit: usize) 
     let n = r.take(len as u64).read_to_end(&mut payload).await.ok()?;
     (n == len).then(|| Message {
         seq,
+        send_ts,
+        begun,
         payload: payload.into(),
     })
 }
@@ -425,6 +471,35 @@ pub(crate) fn skipped(last: u32, seq: u32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn age_is_counted_from_the_fastest_recent_ping() {
+        const S: u64 = 1_000_000;
+        // The pilot's clock is 100 s ahead of ours and near its 32-bit wrap.
+        let ahead = (1u64 << 32) - 3 * S;
+        let c = PilotClock::default();
+        assert_eq!(c.age_ms(0, S), None);
+        for (i, trip) in [40_000, 20_000, 90_000].into_iter().enumerate() {
+            let sent = i as u64 * S;
+            c.ping(ahead + sent, sent + trip);
+        }
+        let age = |sent: u64, now: u64| c.age_ms((ahead + sent) as u32, now);
+        assert_eq!(age(2 * S, 2 * S + 20_000), Some(0));
+        assert_eq!(age(2 * S, 2 * S + 10_000), Some(0)); // faster than any ping
+        assert_eq!(age(2 * S, 7 * S + 20_000), Some(5000)); // across the wrap
+                                                            // A stall: the pings of 3..=6 s all arrive at 6.5 s. The one from just
+                                                            // before the end keeps the error below a second.
+        for sent in 3..=6u64 {
+            c.ping(ahead + sent * S, 6 * S + S / 2);
+        }
+        let old = age(2 * S, 6 * S + S / 2).unwrap();
+        assert!((4000..=4500).contains(&old), "{old}");
+        // The laptop slept 60 s, its clock with it.
+        for i in 7..12u64 {
+            c.ping(ahead + i * S, (i + 60) * S + 20_000);
+        }
+        assert_eq!(age(12 * S, 72 * S + 20_000), Some(0));
+    }
 
     #[test]
     fn a_full_queue_is_discarded_whole_and_the_new_message_kept() {

@@ -11,9 +11,9 @@ outside Seyd and consumes these interfaces like any customer program.
 
 - **Video in** over `rtsp://` or `rtp://`: depacketizes RTP, splits access
   units into chunks. Never decodes, re-encodes or inspects the picture.
-- **Sensor in** over `udp://`: each datagram becomes one message to every
+- **Sensor in** over `udp://` (or `tcp://`, below): each datagram becomes one message to every
   connected pilot.
-- **Commands out** as UDP datagrams: each driver message on a command
+- **Commands out** as UDP datagrams (or `tcp://`, below): each driver message on a command
   channel is written to the channel's `output`, one datagram per message,
   raw payload, nothing prepended. Commands from observers are dropped.
 - **Publisher control out** as JSON datagrams on `[publisher_control] udp`:
@@ -169,7 +169,14 @@ that zeroes when repeats stop.
 **Sensor input.** Send one datagram per message to the `input` address; each
 reaches every connected pilot as one sensor message.
 
-**Delivery.** Per sensor and command channel, two keys:
+**TCP instead of UDP**, for messages over 64 kB: `tcp://` in `input` or `output`,
+each message preceded by its length as 4 bytes, most significant first. For an
+`input` the daemon listens and the program connects; for an `output` the program
+listens and the daemon connects and reconnects. Commands are not kept for a
+program that is not connected, or has read nothing for 2 s: they are dropped and
+reported as `undelivered`. Copy the framing from `examples/messages-robot/robot.py`.
+
+**Delivery.** Per sensor and command channel:
 
 - `delivery = "latest"` (default) for anything repeated: joystick, position,
   scan. A lost message is replaced by the next. One over about 1 kB takes
@@ -178,11 +185,17 @@ reaches every connected pilot as one sensor message.
   parameter. Each arrives, in order, while the session lives; nothing is carried
   over to the next session. **Never for motion**: after a stall the commands
   arrive late, all at once.
-- `max_message_bytes`: at most 65507, the default, because the input and output
-  are UDP. Set it low on a command channel. macOS sends at most 9216 bytes per
+- `retain = true` on a sensor channel published once (map, configuration): the
+  last message goes to each pilot who joins. In memory only: publish again after
+  a restart. Not for what is repeated many times a second.
+- `max_age_ms` on a command channel: drop a command older than this on arrival
+  and tell both ends. 2000 unless set on `every`, off on `latest`; `0` is off.
+  Give large commands a channel of their own, or they make those behind them old.
+- `max_message_bytes`: over `udp://` at most 65507, the default; over `tcp://`
+  1 MiB unless set, at most 16 MiB. Set it low on a command channel. macOS sends at most 9216 bytes per
   UDP datagram unless `net.inet.udp.maxdgram` is raised.
 
-A working file with both is `examples/messages-robot/seydd.toml`.
+A working file with all of it is `examples/messages-robot/seydd.toml`.
 
 **Share of the link.** `message_share` under `[agent]`, default 20, is the
 percentage of the bitrate that `every` messages and those over about 1 kB may use
@@ -202,7 +215,8 @@ best-effort JSON, one object per datagram, five types:
 {"type": "recovery-request", "channel": 1, "kind": "idr", "reason": "pilot-loss"}
 {"type": "layer", "channel": 1, "layer": 0, "name": "low", "reason": "down"}
 {"type": "session", "state": "started"|"ended", "session_id": "…", "role": "driver"|"observer", "sessions": 1}
-{"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"}
+{"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"|"too-old"}
+{"type": "message-gap", "channel": 4, "missed": 1, "reason": "undelivered"}
 ```
 
 - `video-config`: Seyd's targets for the encoder, sent once at start
@@ -218,8 +232,8 @@ best-effort JSON, one object per datagram, five types:
 - `layer`: the forwarded simulcast layer changed; force a keyframe on the
   named stream if possible so the switch lands on the next frame.
 - `session` with `state: "ended"` and `sessions: 0`: park actuators.
-- `message-gap`: messages on a `delivery = "every"` channel are missing and
-  will not come. `skipped`: commands the pilot gave up on. `overflow`: one slow
+- `message-gap`: messages are missing and will not come. `too-old`: a command
+  over `max_age_ms`, dropped. `undelivered`: your program did not take a command. `skipped`: commands the pilot gave up on. `overflow`: one slow
   pilot lost its queue of sensor messages. `session-ended`: a pilot left with
   some still waiting. Log it; for commands, keep the robot in its reported state.
 

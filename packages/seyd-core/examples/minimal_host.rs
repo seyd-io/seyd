@@ -40,6 +40,8 @@ async fn main() -> anyhow::Result<()> {
         // The newest message is enough; `Every` is for what must arrive.
         delivery: Delivery::Latest,
         max_message_bytes: 0, // the default, 1 MiB
+        retain: false,        // true for a map or a configuration published once
+        max_age_ms: None,
     };
     let drive = ChannelSpec {
         id: 2,
@@ -52,6 +54,8 @@ async fn main() -> anyhow::Result<()> {
         // Motion is always `Latest`: a late steering command is a wrong one.
         delivery: Delivery::Latest,
         max_message_bytes: 0,
+        retain: false,
+        max_age_ms: None,
     };
 
     // Everything not set here keeps the same default as `seydd.toml`.

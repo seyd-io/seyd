@@ -1,10 +1,10 @@
 # Copyright 2026 Anton Gravestam
 # SPDX-License-Identifier: Apache-2.0
 #
-# Four message channels: two where the newest counts, two where each must arrive.
-# Try them without a robot (macOS and Linux):
-#   nc -ul 5011                                  # watch the mode commands
-#   echo -n '{"text":"hello"}' | nc -u -w1 127.0.0.1 5003   # send a log line
+# Five message channels, one for each way a message can matter.
+# Try them without a robot:
+#   python3 robot.py                             # sends a map, prints the mode commands
+#   echo -n '{"text":"hello"}' | nc -u -w1 127.0.0.1 5003   # a log line (macOS and Linux)
 
 [agent]
 robot_id        = "my-robot"
@@ -24,19 +24,30 @@ name     = "log"
 input    = "udp://127.0.0.1:5003"
 delivery = "every"
 
+# Published once: kept, and given to each operator who joins. Over TCP, because
+# a UDP datagram holds 64 kB at most.
+[[channel]]
+kind   = "sensor"
+name   = "map"
+codec  = "octet-stream"
+input  = "tcp://127.0.0.1:5005"
+retain = true
+
 # Motion is always "latest", the default. Late steering is wrong steering.
 [[channel]]
 kind   = "command"
 name   = "drive"
 output = "udp://127.0.0.1:5010"
 
-# Said once: a lost "dock" or "take photo" would be a silent failure.
+# Said once: a lost "dock" or "take photo" would be a silent failure. One that
+# is more than two seconds late is dropped, and the operator is told.
 [[channel]]
 kind              = "command"
 name              = "mode"
-output            = "udp://127.0.0.1:5011"
+output            = "tcp://127.0.0.1:5011"
 delivery          = "every"
 max_message_bytes = 4096
+max_age_ms        = 2000   # the default for commands on "every"
 
 [publisher_control]
 udp = "127.0.0.1:5004"   # `session` and `message-gap` events

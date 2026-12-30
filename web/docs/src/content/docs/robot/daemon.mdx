@@ -9,16 +9,16 @@ import DaemonTopology from '@components/figures/DaemonTopology.astro';
 import demoToml from '@repo/examples/demo-robot/seydd.toml?raw';
 import bridge from '@repo/examples/demo-robot/bridge.py?raw';
 
-`seydd` is the Seyd robot agent as a daemon. It is the right form factor when the camera already publishes video on a socket and the robot's own software talks over UDP. You write a TOML file, not code. If your process already holds encoded frames, use the [Python](/docs/robot/python/), [C](/docs/robot/c/) or [Rust](/docs/robot/rust/) SDK instead; see [Choose a form factor](/docs/start/form-factor/).
+`seydd` is the Seyd robot agent as a daemon. It is the right form factor when the camera already publishes video on a socket and the robot's own software talks over UDP or TCP. You write a TOML file, not code. If your process already holds encoded frames, use the [Python](/docs/robot/python/), [C](/docs/robot/c/) or [Rust](/docs/robot/rust/) SDK instead; see [Choose a form factor](/docs/start/form-factor/).
 
 ## What the daemon does
 
 `seydd` is a host of `seyd_core::Agent`. The agent owns discovery, the certificate, the QUIC endpoint, sessions, signaling and everything that keeps them alive. The daemon adds what a daemon needs and nothing else:
 
 - **Video in** over `rtsp://` or `rtp://`. It depacketizes RTP and splits access units into chunks. It never decodes, re-encodes or inspects the picture.
-- **Sensor in** over `udp://`: each datagram becomes one message to every connected pilot.
-- **Commands out** as UDP datagrams: each driver message on a command channel is written to the channel's `output` address, one datagram per message, with nothing prepended. Commands from observers are dropped.
-- **Delivery** per sensor and command channel: the newest message, or every one. See [Messages](/docs/robot/messages/).
+- **Sensor in** over `udp://` or `tcp://`: each message goes to every connected pilot.
+- **Commands out** over `udp://` or `tcp://`: each driver message on a command channel is written to the channel's `output` address. Commands from observers are dropped.
+- **Delivery** per sensor and command channel: the newest message or every one, and whether the last one is kept for pilots who join. See [Messages](/docs/robot/messages/).
 - **Publisher control out** as JSON datagrams: what Seyd asks of your encoder, and when sessions start and end.
 
 <Figure caption="The daemon on the robot: camera streams in, generic UDP interfaces to your own code, publisher control out to whatever configures the encoder.">
@@ -116,11 +116,11 @@ On Windows, pass `--config` (the default is a Unix path) and set `credential_pat
 
 ## The robot-side interfaces
 
-Three generic UDP interfaces connect the daemon to your own code. None of them knows a vendor.
+Three generic interfaces connect the daemon to your own code. None of them knows a vendor.
 
-**Command output** (`kind = "command"`, `output = "udp://…"`). Each command the driver sends is one datagram with the raw payload; for `codec = "json"` that is the JSON text. Your program binds the port and acts on it. The demo's PTZ bridge below is one such program.
+**Command output** (`kind = "command"`, `output = "udp://…"`). Each command the driver sends is one datagram with the raw payload; for `codec = "json"` that is the JSON text. Your program binds the port and acts on it. With `tcp://` the daemon connects to your program instead, and each command is preceded by its length. The demo's PTZ bridge below is one such program.
 
-**Sensor input** (`kind = "sensor"`, `input = "udp://…"`). Bind nothing; send datagrams to the address and each one reaches every connected pilot as one sensor message.
+**Sensor input** (`kind = "sensor"`, `input = "udp://…"`). Bind nothing; send datagrams to the address and each one reaches every connected pilot as one sensor message. With `tcp://` you connect to the address and send each message preceded by its length, which allows up to 16 MiB. [Messages](/docs/robot/messages/#hand-over-large-messages-in-the-daemon) has a program that does both.
 
 **Publisher control** (`[publisher_control] udp = "host:port"`). Best-effort JSON, one object per datagram, fire-and-forget. Five message types, quoted from the [protocol contract](/docs/reference/protocol/seydd/):
 
@@ -134,14 +134,15 @@ Three generic UDP interfaces connect the daemon to your own code. None of them k
 {"type": "recovery-request", "channel": 1, "kind": "idr", "reason": "pilot-loss"}
 {"type": "layer", "channel": 1, "layer": 0, "name": "low", "reason": "down"}
 {"type": "session", "state": "started"|"ended", "session_id": "…", "role": "driver"|"observer", "sessions": 1}
-{"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"}
+{"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"|"too-old"}
+{"type": "message-gap", "channel": 4, "missed": 1, "reason": "undelivered"}
 ```
 
 - `video-config` is Seyd's targets for the encoder. It is sent once at start (`reason: "profile"`), when the profile changes (`"pilot-request"`), and whenever the closed-loop controller moves the request inside the ceiling (`"abr-down"`, `"abr-up"`). The publisher decides resolution, preset and VBV; Seyd states only what the transport can observe.
 - `recovery-request` means a pilot needs a recovery point now. Answer it. Keyframes are on demand ([ADR 0009](/docs/reference/adr/0009-keyframes-on-demand/)): with nobody answering, a joining pilot waits up to `maxGopMs` for a first picture.
 - `layer` says the relayed simulcast layer changed. Force a keyframe on the named stream if you can; Seyd switches on that layer's next keyframe either way.
 - `session` lets robot-side code park actuators when the last driver leaves.
-- `message-gap` says that messages on a `delivery = "every"` channel are missing and will not come. The reasons are on [Messages](/docs/robot/messages/#when-messages-are-missing).
+- `message-gap` says that messages are missing and will not come. The reasons are on [Messages](/docs/robot/messages/#when-messages-are-missing).
 
 The full semantics, including the recovery ladder and the rate limit, are on [The publisher contract](/docs/robot/publisher-contract/).
 

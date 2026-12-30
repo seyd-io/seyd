@@ -17,6 +17,8 @@ export function modeSwitch(session: SeydSession, show: (text: string) => void): 
     // Your own commands that never left, because the link died. They are not
     // sent later: ask again if it still makes sense.
     if (reason === 'not-sent') show(`${missed} command(s) on ${channel.name} were not sent`);
+    // Held up by the network for so long that the robot did not act on it.
+    else if (reason === 'too-old') show(`${missed} command(s) on ${channel.name} came too late and were dropped`);
     // Sensor messages this browser was too slow to take.
     else show(`${missed} message(s) on ${channel.name} are missing`);
   });

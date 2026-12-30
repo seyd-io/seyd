@@ -8,7 +8,7 @@ first inbound line, and nothing it writes before then is delivered.
 | direction | type | fields |
 |---|---|---|
 | P→A | `hello` | `proto: 2`, `session_id` (from the signal `offer`), `client: {kind: "browser"\|"native", name, version}`, `token` (the session token; optional only when the robot allows anonymous pilots), `streams` (`1`: the pilot reads message streams, `chunks.md`; absent from older pilots) |
-| A→P | `welcome` | `session_id`, `role: "driver"\|"observer"`, `channels: [{id, kind, name, codec, fps, delivery, max_message_bytes}]` (`chunks.md`), `qos: {profile, deadline_delta_ms, deadline_key_ms, presentation_delay_ms, on_loss}`, `t_agent_us` |
+| A→P | `welcome` | `session_id`, `role: "driver"\|"observer"`, `channels: [{id, kind, name, codec, fps, delivery, max_message_bytes, retain}]` (`chunks.md`), `qos: {profile, deadline_delta_ms, deadline_key_ms, presentation_delay_ms, on_loss}`, `t_agent_us` |
 | A→P | `denied` | `reason` — then the agent closes the session. `unknown-session` (not announced by the cloud, expired, used or revoked), `token-required`, `token-rejected` (bad signature, another robot, no known scope), `token-expired`, `token-unverifiable` (the robot could not fetch the cloud's key), `robot-busy`, `unsupported proto` |
 | P→A | `ping` | `t1` (pilot µs) |
 | A→P | `pong` | `t1`, `t2` (agent µs at receipt) |
@@ -18,6 +18,7 @@ first inbound line, and nothing it writes before then is delivered.
 | A→P | `qos-ack` | `profile`, `qos: {…}` as in `welcome`, `publisher: "requested"\|"unavailable"` |
 | A→P | `agent-stats` | 1 Hz; `frames_in, frames_sent, frames_dropped_backlog, frames_skipped_stale, keyframes_requested, chunks_sent, parity_sent, bytes_sent, rtt_ms, min_rtt_ms, cwnd, delivery_kbps`, the controller's `abr_*` figures (`seydd.md`), and `message_kbps`: what messages on streams used in the last second, for the busiest session |
 | P→A | `pilot-stats` | 1 Hz; `chunks_sent_seen, chunks_rx_seen, chunks_rx, chunks_missing, chunks_late, frames_clean, frames_recovered, frames_incomplete, frames_timed_out, frames_timed_out_late, keyframes_lost, keyframes_timed_out, kbps, fps, g2g_ms, decode_q`. True loss comes from `chunks_sent_seen`/`chunks_rx_seen`: the agent's `chunks_sent` and the pilot's `chunks_rx` **as the pilot read them together**, at the instant an `agent-stats` arrived. The agent differences that pair across a ≥ 3 s window. Both ends must come from one clock — an earlier version compared the agent's send count as of (now − RTT − 100 ms) against a `chunks_rx` taken at a different moment, which turned ordinary send-rate variation into percent-level phantom loss (see ADR 0006). A pilot that omits the pair leaves the agent's loss signal unset rather than wrong. |
+| A→P | `message-gap` | `ch, missed, reason: "too-old"`: commands from this pilot that the agent dropped on arrival (ADR 0013). A pilot ignores a `reason` it does not know |
 | P→A | `bye` | — |
 
 Admission is ADR 0012: nothing is sent and no command is accepted before the
