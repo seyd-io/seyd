@@ -111,8 +111,8 @@ whose answer you already have and explain the ones the user finds odd.
     *Decides access:* console users with roles and grants; the user's backend
     with an API key minting session tokens; a public grant.
 19. **Which browser and device?** Chrome or Edge on desktop or Android work.
-    Safari, Firefox and every browser on iPhone or iPad are unsupported: the
-    last iPhone test, in September 2026, did not connect.
+    Safari, Firefox and every browser on iPhone or iPad are untested: they may
+    work over WebRTC (`networking.md`). If one is required, try it first.
     *A hard constraint to state in the plan.*
 20. **Is there an existing operator web app, and which framework?** React,
     Vue, Svelte, plain HTML, none.

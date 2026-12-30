@@ -9,6 +9,8 @@ export interface SignalEvents {
   offer: Offer;
   'robot-offline': { robot_id: string };
   denied: { reason: string };
+  /** The robot's answer to `rtcOffer`: `sdp`, or `error` (ADR 0014). */
+  'rtc-answer': { session_id: string; sdp?: string; error?: string };
   'peer-disconnected': { session_id: string };
   close: { code: number; reason: string };
   error: { message: string };
@@ -56,6 +58,7 @@ export class SignalClient {
         case 'offer': this.emit('offer', msg as unknown as Offer); break;
         case 'robot-offline': this.emit('robot-offline', { robot_id: String(msg.robot_id) }); break;
         case 'denied': this.emit('denied', { reason: String(msg.reason ?? 'denied') }); break;
+        case 'rtc-answer': this.emit('rtc-answer', msg as unknown as SignalEvents['rtc-answer']); break;
         case 'peer-disconnected': this.emit('peer-disconnected', { session_id: String(msg.session_id) }); break;
         default: break; // unknown types are ignored
       }
@@ -83,6 +86,8 @@ export class SignalClient {
   connectRobot(robotId: string): boolean {
     return this.send({ type: 'connect', robot_id: robotId, client: { kind: 'browser', alpn: 'h3' } });
   }
+  /** Ask the robot for this session over WebRTC. */
+  rtcOffer(sessionId: string, sdp: string): boolean { return this.send({ type: 'rtc-offer', session_id: sessionId, sdp }); }
   retry(sessionId: string): boolean { return this.send({ type: 'retry', session_id: sessionId }); }
   abort(sessionId: string): boolean { return this.send({ type: 'abort', session_id: sessionId }); }
   report(sessionId: string, outcome: 'p2p' | 'relay' | 'failed', extra: Record<string, unknown> = {}): boolean {

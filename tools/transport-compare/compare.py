@@ -20,7 +20,8 @@ The results of 2026-12-30 are beside this file and explained in ADR 0014.
 delay apply both ways. `--kbps 1500` narrows the link, with a 200 ms queue.
 `--runs seyd,seyd:0,webrtc:0` names the transports with the time each is asked
 to hold a frame, in ms; `seyd` alone uses the profile's. `webrtc:eager` also asks
-Chrome, from the sender, to show each picture at once. Needs macOS (it binds
+Chrome, from the sender, to show each picture at once. `product` is WebRTC as
+the SDKs have it. Needs macOS (it binds
 beside the robot's port, as link-shaper.py does) and the SDK built in
 sdks/js/core/dist.
 """
@@ -106,6 +107,19 @@ class Page(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def do_GET(self):
+        # A page about to connect the product's WebRTC asks for the link to the
+        # address the robot just chose.
+        if self.path.startswith("/link?to="):
+            host, port = self.path.split("=", 1)[1].rsplit(":", 1)
+            there = Page.open_link((host, int(port))).encode()
+            self.send_response(200)
+            self.send_header("content-length", str(len(there)))
+            self.end_headers()
+            self.wfile.write(there)
+        else:
+            super().do_GET()
+
     def translate_path(self, path):
         path = path.split("?")[0]
         return str(HERE / "page.html") if path == "/" else str(REPO / "sdks/js/core") + path
@@ -157,13 +171,14 @@ def judge(shown, offset, frames, begin, end):
 async def run(a, what, loss, rtt, seed):
     transport, _, hold = what.partition(":")
     ip, procs, ends, tab = lan_ip(), [], [], None
-    env = {**os.environ, "RUST_LOG": "warn"}
+    env = {"RUST_LOG": "warn", **os.environ}
     args = [str(HERE / "target/release/transport-compare"), "--transport", transport, "--http", str(ROBOT_HTTP)]
     log = open(a.log, "ab") if a.log else subprocess.DEVNULL
     try:
-        if transport == "seyd":
+        if transport != "webrtc":
+            args[2] = "seyd"
             args += ["--signal", a.signal, "--robot", a.robot, "--key", a.key, "--profile", a.profile]
-            front, back = ("127.0.0.1", 4433), (ip, 4433)
+            front, back = ((ip, 4600), None) if transport == "product" else (("127.0.0.1", 4433), (ip, 4433))
         else:
             front, back = (ip, 4600), ("127.0.0.1", 4533)
             args += ["--candidate", f"{ip}:4600", "--eager", str(int(hold == "eager"))]
@@ -179,14 +194,20 @@ async def run(a, what, loss, rtt, seed):
         end, link = await asyncio.get_running_loop().create_datagram_endpoint(
             lambda: Link(back, loss, rtt, a.kbps, seed), sock=sock)
         ends.append(end)
+
+        def open_link(robot):
+            link.upstream = robot
+            return f"{ip}:4600"
+        Page.open_link = staticmethod(open_link)
         query = {"transport": transport, **({"hold": hold} if hold else {})}
-        if transport == "seyd":
+        if transport != "webrtc":
             api = a.signal.replace("wss:", "https:").replace("ws:", "http:").removesuffix("/ws")
-            req = urllib.request.Request(api + "/api/v1/session-tokens",
-                                         json.dumps({"robot_id": a.robot, "scope": "drive"}).encode(),
-                                         {"content-type": "application/json"})
-            token = json.load(await asyncio.to_thread(urllib.request.urlopen, req))["token"]
-            query |= {"signal": a.signal, "robot": a.robot, "token": token}
+            query |= {"signal": a.signal, "robot": a.robot}
+            if api.startswith("https:"):  # a local cloud takes pilots without one
+                req = urllib.request.Request(api + "/api/v1/session-tokens",
+                                             json.dumps({"robot_id": a.robot, "scope": "drive"}).encode(),
+                                             {"content-type": "application/json"})
+                query["token"] = json.load(await asyncio.to_thread(urllib.request.urlopen, req))["token"]
         else:
             query["offer"] = f"http://127.0.0.1:{ROBOT_HTTP}/offer"
         js, tab = await chrome_tab(f"http://localhost:{WEB}/?" + urllib.parse.urlencode(query))

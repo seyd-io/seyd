@@ -1,6 +1,7 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
-use crate::relay::Relay;
+use crate::relay::{Relay, Taken};
+use crate::rtc::RtcBackend;
 use crate::stream::{StreamClosed, StreamReceiver, StreamSender, Tx};
 use bytes::{Buf, Bytes, BytesMut};
 use std::net::SocketAddr;
@@ -34,6 +35,9 @@ pub struct PathStats {
     pub delivery_kbps: u64,
     pub lost_packets: u64,
     pub current_mtu: u16,
+    /// What the path is estimated to carry, where the transport measures that
+    /// (WebRTC); 0 where it does not.
+    pub estimate_kbps: u32,
 }
 
 /// How the pilot is reached.
@@ -44,6 +48,8 @@ pub enum SessionKind {
     /// Bytes carried through the cloud relay (ADR 0010): the last resort when
     /// no candidate connected, and always shown to the pilot as such.
     Relay,
+    /// A direct WebRTC session (ADR 0014).
+    WebRtc,
 }
 
 struct RateSample {
@@ -68,6 +74,7 @@ struct Quic {
 enum Backend {
     Quic(Quic),
     Relay(Relay),
+    Rtc(RtcBackend),
 }
 
 /// One session with one pilot: a WebTransport session over QUIC, or, when no
@@ -112,19 +119,21 @@ impl Session {
         }
     }
 
-    pub(crate) fn from_relay(
-        id: u64,
-        relay: Relay,
-        datagrams: mpsc::Receiver<Bytes>,
-        control: oneshot::Receiver<(ControlReader, ControlWriter)>,
-        streams: mpsc::Receiver<StreamReceiver>,
-    ) -> Self {
+    pub(crate) fn from_relay(id: u64, relay: Relay, taken: Taken) -> Self {
+        Self::over(id, Backend::Relay(relay), taken)
+    }
+
+    pub(crate) fn from_rtc(id: u64, rtc: RtcBackend, taken: Taken) -> Self {
+        Self::over(id, Backend::Rtc(rtc), taken)
+    }
+
+    fn over(id: u64, backend: Backend, taken: Taken) -> Self {
         Self {
             id,
-            backend: Backend::Relay(relay),
-            datagrams: Mutex::new(Some(datagrams)),
-            control: Mutex::new(Some(control)),
-            streams: Mutex::new(Some(streams)),
+            backend,
+            datagrams: Mutex::new(Some(taken.datagrams)),
+            control: Mutex::new(Some(taken.control)),
+            streams: Mutex::new(Some(taken.streams)),
         }
     }
 
@@ -149,6 +158,7 @@ impl Session {
         match &self.backend {
             Backend::Quic(_) => SessionKind::Direct,
             Backend::Relay(_) => SessionKind::Relay,
+            Backend::Rtc(_) => SessionKind::WebRtc,
         }
     }
 
@@ -158,6 +168,31 @@ impl Session {
         match &self.backend {
             Backend::Quic(q) => Some(q.conn.remote_address()),
             Backend::Relay(_) => None,
+            Backend::Rtc(r) => r.remote_addr(),
+        }
+    }
+
+    /// Whether video goes in as whole pictures ([`send_video`](Self::send_video))
+    /// rather than as chunks in datagrams.
+    pub fn takes_pictures(&self) -> bool {
+        matches!(self.backend, Backend::Rtc(_))
+    }
+
+    /// Queue one encoded picture (H.264, Annex B) on the video track. Only for a
+    /// session that [`takes_pictures`](Self::takes_pictures).
+    pub fn send_video(&self, data: Bytes, capture_ts_us: u64) -> Result<(), SendError> {
+        match &self.backend {
+            Backend::Rtc(r) => r.send_video(data, capture_ts_us),
+            _ => Err(SendError::Closed),
+        }
+    }
+
+    /// Resolves each time the browser asks for a keyframe itself. Never on the
+    /// transports where the pilot asks on the control stream.
+    pub async fn keyframe_wanted(&self) {
+        match &self.backend {
+            Backend::Rtc(r) => r.keyframe_wanted().await,
+            _ => std::future::pending().await,
         }
     }
 
@@ -171,6 +206,7 @@ impl Session {
                 .unwrap_or(0)
                 .saturating_sub(q.prefix.len()),
             Backend::Relay(r) => r.max_datagram_size(),
+            Backend::Rtc(r) => r.pipes.max_datagram_size(),
         }
     }
 
@@ -183,6 +219,7 @@ impl Session {
                 .datagram_send_buffer_space()
                 .saturating_sub(q.prefix.len()),
             Backend::Relay(r) => r.send_buffer_space(),
+            Backend::Rtc(r) => r.pipes.send_buffer_space(),
         }
     }
 
@@ -199,6 +236,7 @@ impl Session {
                 .send_buffer_capacity
                 .saturating_sub(q.conn.datagram_send_buffer_space()),
             Backend::Relay(r) => r.send_buffer_queued(),
+            Backend::Rtc(r) => r.pipes.send_buffer_queued(),
         }
     }
 
@@ -221,6 +259,7 @@ impl Session {
                 })
             }
             Backend::Relay(r) => r.send_datagram(payload),
+            Backend::Rtc(r) => r.pipes.send_datagram(payload),
         }
     }
 
@@ -251,6 +290,7 @@ impl Session {
                 Ok(StreamSender::new(Tx::Quic(s)))
             }
             Backend::Relay(r) => Ok(StreamSender::new(Tx::Relay(r.open_stream()?))),
+            Backend::Rtc(r) => Ok(StreamSender::new(Tx::Relay(r.pipes.open_stream()?))),
         }
     }
 
@@ -291,9 +331,14 @@ impl Session {
                     delivery_kbps,
                     lost_packets: s.path.lost_packets,
                     current_mtu: s.path.current_mtu,
+                    estimate_kbps: 0,
                 }
             }
             Backend::Relay(r) => r.stats(),
+            Backend::Rtc(r) => PathStats {
+                estimate_kbps: r.estimate_kbps(),
+                ..r.pipes.stats()
+            },
         }
     }
 
@@ -301,6 +346,7 @@ impl Session {
         match &self.backend {
             Backend::Quic(q) => q.conn.close(code.into(), reason.as_bytes()),
             Backend::Relay(r) => r.close(reason),
+            Backend::Rtc(r) => r.pipes.close(reason),
         }
     }
 
@@ -311,6 +357,7 @@ impl Session {
                 let _ = q.conn.closed().await;
             }
             Backend::Relay(r) => r.closed().await,
+            Backend::Rtc(r) => r.pipes.closed().await,
         }
     }
 }

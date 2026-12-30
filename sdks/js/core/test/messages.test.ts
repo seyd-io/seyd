@@ -5,7 +5,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { encodeStreamMessage, newer, Outbox, readMessages, Slot, StreamMessage } from '../src/messages.js';
 import { SeydSession } from '../src/session.js';
-import { RelayTransport } from '../src/transport.js';
+import { RelayTransport, WebRtcTransport } from '../src/transport.js';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -145,6 +145,32 @@ it('the relay cuts what it sends into pieces and waits for the socket', async ()
   ws.bufferedAmount = 0;
   await done;
   expect(ws.sent.map((f) => f.length - 6)).toEqual([0, 16384, 16384, 7232]);
+});
+
+it('WebRTC carries the same frames over a port, waits for the browser, and hands over pictures', async () => {
+  type Msg = { t: string; frame?: unknown; bytes?: number; reason?: string };
+  const port = { sent: [] as Msg[], onmessage: (_: { data: Msg }) => {}, postMessage(m: Msg) { this.sent.push(m); } };
+  const t = new WebRtcTransport(port as unknown as MessagePort);
+  const say = (data: Msg) => port.onmessage({ data });
+  const sizes = () => port.sent.map((m) => (m.frame as Uint8Array).length);
+  const w = (await t.openStream()).getWriter();
+  const done = w.write(new Uint8Array(200_000));
+  await new Promise((r) => setTimeout(r, 20));
+  const held = sizes().reduce((a, b) => a + b, 0);
+  expect(held).toBeLessThan(200_000);
+  for (let i = 0; i < 20; i++) { say({ t: 'buffered', bytes: 1 << 20 }); await new Promise((r) => setTimeout(r, 10)); }
+  await done;
+  expect(sizes().reduce((a, b) => a + b - 6, 0)).toBe(200_000);
+
+  let closed = 0, shown = 0;
+  const picture = { close: () => { closed++; } };
+  say({ t: 'frame', frame: picture }); // nobody shows it yet, so it is freed
+  t.onPicture = () => { shown++; };
+  say({ t: 'frame', frame: picture });
+  t.close();
+  say({ t: 'frame', frame: picture });
+  expect([shown, closed]).toEqual([1, 2]);
+  expect(port.sent.at(-1)).toEqual({ t: 'close' });
 });
 
 class Page { posted: { t: string }[] = []; onmessage?: (e: { data: unknown }) => void; postMessage(m: { t: string }) { this.posted.push(m); } terminate() {} }

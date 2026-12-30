@@ -316,6 +316,15 @@ fn backlog_exceeds(queued: usize, threshold: usize, keyframe_allowance: usize) -
     queued.saturating_sub(keyframe_allowance) > threshold
 }
 
+/// The backlog a WebRTC session may hold (ADR 0014): half a second at the rate
+/// its link is estimated to carry, never less than on QUIC. Its sender spreads
+/// each picture out at that rate, and the estimate starts low, so a queue there
+/// is normal at the start; the QUIC threshold froze every session for 1.5 to 2 s
+/// (measured 2026-12-30, 80 ms round trip, no loss).
+fn paced_threshold(threshold: usize, estimate_kbps: u32) -> usize {
+    threshold.max(estimate_kbps as usize * 1000 / 8 / 2)
+}
+
 /// How long the backlog must stay over the threshold before a delta is
 /// dropped for it.
 ///
@@ -678,6 +687,12 @@ impl Engine {
                 return None;
             }
         }
+    }
+
+    /// Whether the cloud announced this session and it has not begun: what a
+    /// robot asks before it answers a WebRTC offer (ADR 0014).
+    pub async fn expects(&self, signal_id: &str) -> bool {
+        self.announced(signal_id).await.is_some()
     }
 
     /// Decide who a pilot is allowed to be: announced by the cloud, holding a
@@ -1172,6 +1187,11 @@ impl Engine {
                         .map(|(at, bytes)| (at.elapsed(), bytes)),
                     bitrate_kbps,
                 );
+                let threshold = if s.transport.takes_pictures() {
+                    paced_threshold(threshold, s.transport.stats().estimate_kbps)
+                } else {
+                    threshold
+                };
                 let over = backlog_exceeds(queued, threshold, allowance);
                 let sustained = backlog_sustained(
                     over,
@@ -1201,6 +1221,22 @@ impl Engine {
                     self.arm_resume(asked);
                     continue;
                 }
+            }
+            if s.transport.takes_pictures() {
+                // One track, for the channel the pilot page shows (ADR 0014).
+                if Some(channel) != self.first_video() {
+                    continue;
+                }
+                let sent = s
+                    .transport
+                    .send_video(frame.data.clone(), frame.capture_ts_us);
+                if sent.is_ok() {
+                    sent_any = true;
+                    if frame.keyframe {
+                        *s.last_keyframe.lock().unwrap() = Some((Instant::now(), frame.data.len()));
+                    }
+                }
+                continue;
             }
             let mut ok = true;
             for c in &pack.chunks {
@@ -1243,12 +1279,20 @@ impl Engine {
         }
     }
 
+    /// The video channel a pilot page shows, and the one WebRTC carries.
+    fn first_video(&self) -> Option<u8> {
+        let mut channels = self.inner.cfg.channels.iter();
+        channels
+            .find(|c| c.kind == ChannelKind::Video)
+            .map(|c| c.id)
+    }
+
     async fn run_session(self, transport: Arc<Session>) {
         let tid = transport.session_id();
         let remote = transport
             .remote_addr()
             .map(|a| a.to_string())
-            .unwrap_or_else(|| "relay".to_string());
+            .unwrap_or_else(|| format!("{:?}", transport.kind()).to_lowercase());
         let Ok(Some((mut reader, mut writer))) =
             tokio::time::timeout(Duration::from_secs(5), transport.control()).await
         else {
@@ -1319,6 +1363,7 @@ impl Engine {
         // dressed up as a direct one: the label reaches the HUD (ADR 0010).
         let path_label = match transport.kind() {
             seyd_transport::SessionKind::Relay => "relay",
+            seyd_transport::SessionKind::WebRtc => "webrtc",
             seyd_transport::SessionKind::Direct => match transport.remote_addr() {
                 Some(a) if a.ip().is_ipv6() => "host6",
                 _ => "host",
@@ -1440,7 +1485,7 @@ impl Engine {
                     "parity_sent": c.parity_sent.load(Ordering::Relaxed),
                     "bytes_sent": c.bytes_sent.load(Ordering::Relaxed),
                     "rtt_ms": p.rtt_ms, "min_rtt_ms": p.min_rtt_ms, "cwnd": p.cwnd,
-                    "delivery_kbps": p.delivery_kbps, "lost_packets": p.lost_packets, "mtu": p.current_mtu,
+                    "estimate_kbps": p.estimate_kbps, "delivery_kbps": p.delivery_kbps, "lost_packets": p.lost_packets, "mtu": p.current_mtu,
                     "abr_bitrate_kbps": abr.bitrate_kbps, "abr_ceiling_kbps": engine.ceiling_kbps(0),
                     "abr_fec_delta": abr.fec.0, "abr_fec_key": abr.fec.1, "abr_reason": abr.reason, "message_kbps": abr.message_kbps,
                     "abr_loss_pct": abr.loss_pct.map(|x| (x * 10.0).round() / 10.0),
@@ -1495,6 +1540,11 @@ impl Engine {
                         Ok(FromPilot::Hello { .. }) => {}
                         Ok(FromPilot::Unknown) => {}
                         Err(e) => tracing::debug!(error = %e, "bad control line"),
+                    }
+                }
+                _ = transport.keyframe_wanted() => {
+                    if let Some(ch) = self.first_video() {
+                        let _ = self.request_recovery(ch, "pilot-request");
                     }
                 }
                 _ = transport.closed() => { reason = "transport-closed".into(); break; }
@@ -1615,8 +1665,14 @@ impl Engine {
                 let mut ps = st.pilot.lock().unwrap();
                 let lost_delta = p.lost_packets.saturating_sub(ps.prev_lost_packets);
                 ps.prev_lost_packets = p.lost_packets;
+                if st.transport.takes_pictures() {
+                    // It measures the link itself, which says more than the
+                    // round trip does.
+                    let e = p.estimate_kbps;
+                    sample.estimate_kbps = Some(sample.estimate_kbps.map_or(e, |x| x.min(e)));
+                }
                 let inflation = p.rtt_ms - p.min_rtt_ms;
-                if inflation > worst_inflation {
+                if !st.transport.takes_pictures() && inflation > worst_inflation {
                     worst_inflation = inflation;
                     sample.rtt_ms = p.rtt_ms;
                     sample.min_rtt_ms = p.min_rtt_ms;

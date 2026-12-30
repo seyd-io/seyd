@@ -38,7 +38,7 @@ the plan; follow it.
   the rate controller's range; never raises it), 0012 (the robot decides who
   gets in: only sessions its cloud announced, with a token it verified itself), 0013 (messages of any size, and messages that
   must arrive: datagrams for small `latest` ones, budgeted QUIC streams for the
-  rest), 0014 (proposed: WebRTC as a
+  rest), 0014 (WebRTC as a
   second transport; the measured comparison is in it). Add one for every
   decision of that weight; never change a wire format or public API without one.
 - **SPEC.md** — product specification: vision, use cases, architecture,
@@ -195,7 +195,7 @@ seyd/
 │   ├── seyd-fec/              # Reed-Solomon GF(256), Cauchy; must pass tools/fec-vectors.py
 │   ├── seyd-qos/              # QoS profiles + closed-loop ABR controller (pure)
 │   ├── seyd-nat/              # STUN, NAT classification, PCP/NAT-PMP/UPnP, candidates, NatReport
-│   ├── seyd-transport/        # quinn: WebTransport (h3) + native QUIC (seyd/2); block sender
+│   ├── seyd-transport/        # quinn: WebTransport (h3) + native QUIC (seyd/2); block sender; the relay; WebRTC over str0m (ADR 0014)
 │   ├── seyd-signal-client/    # WS client to the cloud, signal v2, Ed25519 robot auth
 │   ├── seyd-core/             # Agent (lifecycle) + engine: channels, sessions, events
 │   ├── seyd-ffi/              # C ABI (cdylib/staticlib) → sdks/c/include/seyd.h
@@ -322,7 +322,8 @@ robot's key file is what stays enrolled) and a pilot without an account
 reaches only robots with a public grant. Tokens and grants come from the
 console or from the operator of the cloud. Pilot pages: deployed landing at
 `/`, pilot at `/pilot/?robot=<id>`; press `S` for the HUD. `?paths=none`
-forces the direct race to fail so the relay path can be exercised; `?relay=0`
+makes QUIC fail so WebRTC is tried, and with `&transport=quic` the relay;
+`?transport=webrtc` goes straight to WebRTC (ADR 0014); `?relay=0`
 refuses the relay. Field procedures: docs/field-test.md. Running the cloud
 itself, locally or deployed, is `seyd-cloud`.
 

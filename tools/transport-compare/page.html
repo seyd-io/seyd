@@ -24,10 +24,19 @@ if (q.get('transport') === 'webrtc') {
 } else {
   source = document.getElementById('seyd');
   document.getElementById('rtc').remove();
+  // Send the connection through the simulated link: the robot's address in its
+  // answer becomes the link's, and ours is left out so that it cannot go around.
+  const set = RTCPeerConnection.prototype.setRemoteDescription;
+  RTCPeerConnection.prototype.setRemoteDescription = async function (d) {
+    const [, ip, port] = d.sdp.match(/a=candidate:\S+ 1 udp \d+ (\S+) (\d+) typ host/i);
+    const [toIp, toPort] = (await (await fetch(`/link?to=${ip}:${port}`)).text()).split(':');
+    return set.call(this, { type: d.type, sdp: d.sdp.replaceAll(`${ip} ${port} typ`, `${toIp} ${toPort} typ`) });
+  };
   const { SeydSession } = await import('/dist/index.js');
   const s = (window.s = new SeydSession({
     signalUrl: q.get('signal'), token: q.get('token'), canvas: source, relay: false, retryMs: 6e5,
-    ...(hold === null ? {} : { presentationDelayMs: hold }),
+    transport: q.get('transport') === 'product' ? 'webrtc' : 'quic',
+    iceServers: [], ...(hold === null ? {} : { presentationDelayMs: hold }),
   }));
   s.on('state', (e) => { R.state = e.state; });
   s.connect(q.get('robot'));

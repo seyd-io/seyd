@@ -11,7 +11,7 @@ import demoMain from '@repo/web/demo/src/main.ts?raw';
 
 ## Browser support
 
-The pilot runs where WebTransport and WebCodecs run: Chrome and Edge, on desktop and on Android. Safari, Firefox and every browser on an iPhone or iPad are unsupported today: our last iPhone test, in September 2026, did not connect.
+Chrome and Edge, on desktop and on Android, are what we test. Safari, Firefox and every browser on an iPhone or iPad are untested since our last iPhone test, in September 2026, which did not connect over QUIC. The pilot can now reach them over WebRTC ([ADR 0014](/docs/reference/adr/0014-webrtc-as-a-second-transport/)), but nobody has tried it there: do not plan on it yet.
 
 ## `<seyd-video>`
 
@@ -30,7 +30,8 @@ Every attribute the element observes, from `sdks/js/web/src/seyd-video.ts`:
 | `host` | Where the media engine runs: `auto` (a Web Worker with an OffscreenCanvas where the browser supports it, the default), `worker` or `inline`. |
 | `trace` | Present or absent. When present, every stats snapshot carries a per-frame pipeline trace in its `trace` field; `tools/latency-ab.py` reads it. |
 | `paths` | Comma-separated candidate labels to race, such as `srflx` or `host,portmap`; every other candidate is left out. A label that matches nothing (`none`) makes the race fail at once, which is how the relay is exercised on demand. |
-| `presentation-delay` | Milliseconds to hold each decoded frame behind the capture timeline ([ADR 0005](/docs/reference/adr/0005-presentation-pacing/)). Overrides the profile's value; `0` restores decode on arrival. |
+| `presentation-delay` | Milliseconds to hold each decoded frame behind the capture timeline ([ADR 0005](/docs/reference/adr/0005-presentation-pacing/)). Overrides the profile's value; `0` restores decode on arrival. On WebRTC it is how long the browser is asked to hold a frame, and unset means 0. |
+| `transport` | `quic` or `webrtc` uses only that direct transport. `auto`, or no attribute, tries QUIC and then [WebRTC](/docs/networking/reachability/#webrtc-when-quic-does-not-connect). |
 | `relay` | `0`, `false` or `off` refuses the cloud relay, so a failed race ends in a diagnosis instead. Any other value, or no attribute, allows it. |
 
 Changing `qos` applies live. Changing any other attribute closes the session and starts a new one, and changes that arrive in the same task are coalesced into one start, so a framework that sets `robot-id`, `signal-url` and `token` one after the other starts exactly one session. The element also waits while Chrome is prerendering the page, so a prediction from the address bar cannot take a driver slot nobody asked for.
@@ -89,7 +90,7 @@ Things worth copying from it:
 - **`welcome` tells you the role.** A driver gets the PTZ controls; an observer sees "someone else is driving" and the controls stay off. `hasCommandChannel('ptz')` decides whether there is anything to drive at all.
 - **The state handler disables the controls on anything but `connected`**, so a dropped session cannot leave a command timer running.
 - **The stats button mirrors `hud.visible`**, because a phone has no `S` key.
-- **The query parameters** `?loss=`, `?paths=`, `?relay=`, `?pd=` and `?trace=` map straight onto the attributes above; see [Latency and the HUD](/docs/pilot/latency/#query-parameters-of-the-demo-page).
+- **The query parameters** `?loss=`, `?paths=`, `?transport=`, `?relay=`, `?pd=` and `?trace=` map straight onto the attributes above; see [Latency and the HUD](/docs/pilot/latency/#query-parameters-of-the-demo-page).
 
 The PTZ controls are `web/demo/src/ptz.ts`: a drag on the picture is a virtual joystick with a 12 % dead zone, the arrow keys pan and tilt, Shift is fast, the wheel and `+`/`-` zoom, `H` goes home. It sends velocity, not position, on the `ptz` command channel, repeating every 200 ms while held so a lost stop costs the robot one expiry window, and it stops on window blur and on tab hide.
 

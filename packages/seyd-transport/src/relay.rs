@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream, ReadBuf};
 use tokio::sync::{mpsc, oneshot, watch, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -62,7 +62,7 @@ const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 /// chunk length is what actually bounds it.
 const MAX_DATAGRAM: usize = 60_000;
 
-enum Out {
+pub(crate) enum Out {
     /// A complete frame (kind byte included) and, for datagrams, the payload
     /// bytes to release from the queued count once it has been written.
     Frame(Bytes, usize),
@@ -77,6 +77,15 @@ struct RttSample {
     min_rtt_ms: f64,
 }
 
+impl RttSample {
+    fn note(&mut self, ms: f64) {
+        self.rtt_ms = ms;
+        if self.min_rtt_ms == 0.0 || ms < self.min_rtt_ms {
+            self.min_rtt_ms = ms;
+        }
+    }
+}
+
 struct Rate {
     at: Instant,
     bytes: u64,
@@ -87,6 +96,7 @@ pub struct Relay {
     /// Datagram payload bytes handed to the writer task and not yet written.
     queued: Arc<AtomicUsize>,
     capacity: usize,
+    max_datagram: usize,
     bytes_tx: Arc<AtomicU64>,
     rtt: Arc<Mutex<RttSample>>,
     rate: Mutex<Rate>,
@@ -191,7 +201,7 @@ impl Drop for RelayStreamReceiver {
 }
 
 /// Sorts incoming pieces into streams.
-struct Inbound {
+pub(crate) struct Inbound {
     open: HashMap<u32, mpsc::UnboundedSender<In>>,
     highest: u32,
     backlog: Arc<AtomicUsize>,
@@ -208,7 +218,7 @@ impl Inbound {
         }
     }
 
-    fn piece(&mut self, frame: Bytes) {
+    pub(crate) fn piece(&mut self, frame: Bytes) {
         if frame.len() < STREAM_HEADER {
             return;
         }
@@ -272,7 +282,7 @@ impl Relay {
     }
 
     pub fn max_datagram_size(&self) -> usize {
-        MAX_DATAGRAM
+        self.max_datagram
     }
 
     pub fn send_buffer_space(&self) -> usize {
@@ -284,26 +294,38 @@ impl Relay {
         self.queued.load(Ordering::Relaxed)
     }
 
+    /// Claim room for `len` bytes before queueing them, so that two frames in
+    /// flight cannot both pass the check against the same free space.
+    pub(crate) fn reserve(&self, len: usize) -> Result<(), SendError> {
+        if *self.closed.borrow() {
+            return Err(SendError::Closed);
+        }
+        let queued = self.queued.fetch_add(len, Ordering::Relaxed);
+        if queued + len > self.capacity {
+            self.release(len);
+            return Err(SendError::Blocked);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn release(&self, len: usize) {
+        self.queued.fetch_sub(len, Ordering::Relaxed);
+    }
+
     pub fn send_datagram(&self, payload: Bytes) -> Result<(), SendError> {
         if *self.closed.borrow() {
             return Err(SendError::Closed);
         }
-        if payload.len() > MAX_DATAGRAM {
+        if payload.len() > self.max_datagram {
             return Err(SendError::TooLarge);
         }
-        // Reserve before queueing so two frames in flight cannot both pass the
-        // check against the same free space.
         let len = payload.len();
-        let queued = self.queued.fetch_add(len, Ordering::Relaxed);
-        if queued + len > self.capacity {
-            self.queued.fetch_sub(len, Ordering::Relaxed);
-            return Err(SendError::Blocked);
-        }
+        self.reserve(len)?;
         let mut frame = BytesMut::with_capacity(len + 1);
         frame.extend_from_slice(&[KIND_DATAGRAM]);
         frame.extend_from_slice(&payload);
         if self.out.send(Out::Frame(frame.freeze(), len)).is_err() {
-            self.queued.fetch_sub(len, Ordering::Relaxed);
+            self.release(len);
             return Err(SendError::Closed);
         }
         Ok(())
@@ -331,6 +353,7 @@ impl Relay {
             delivery_kbps,
             lost_packets: 0,
             current_mtu: 0,
+            estimate_kbps: 0,
         }
     }
 
@@ -347,6 +370,105 @@ impl Relay {
             }
         }
     }
+}
+
+/// The task's ends of the pipes a [`Relay`] writes to and a session reads from.
+/// The relay's task and the WebRTC one (`rtc`) move the same things over
+/// different connections.
+pub(crate) struct Ends {
+    pub(crate) out: mpsc::UnboundedReceiver<Out>,
+    pub(crate) datagrams: mpsc::Sender<Bytes>,
+    /// What the pilot wrote on the control stream goes in here.
+    pub(crate) control_in: DuplexStream,
+    /// What the engine wrote comes out here.
+    pub(crate) control_out: DuplexStream,
+    pub(crate) inbound: Inbound,
+    pub(crate) queued: Arc<AtomicUsize>,
+    bytes_tx: Arc<AtomicU64>,
+    rtt: Arc<Mutex<RttSample>>,
+    closed: watch::Sender<bool>,
+    pieces: Arc<Semaphore>,
+    pub(crate) stop: Arc<Notify>,
+}
+
+impl Ends {
+    pub(crate) fn release(&self, len: usize) {
+        self.queued.fetch_sub(len, Ordering::Relaxed);
+    }
+
+    pub(crate) fn count(&self, len: usize) {
+        self.bytes_tx.fetch_add(len as u64, Ordering::Relaxed);
+    }
+
+    pub(crate) fn note_rtt(&self, ms: f64) {
+        self.rtt.lock().unwrap().note(ms);
+    }
+
+    /// The session is over: whoever waits for it, or for a turn, stops waiting.
+    pub(crate) fn finish(&self) {
+        self.pieces.close();
+        let _ = self.closed.send(true);
+    }
+}
+
+/// What a session hands to the engine, once each.
+pub(crate) struct Taken {
+    pub(crate) datagrams: mpsc::Receiver<Bytes>,
+    pub(crate) control: oneshot::Receiver<(ControlReader, ControlWriter)>,
+    pub(crate) streams: mpsc::Receiver<StreamReceiver>,
+}
+
+pub(crate) fn pipes(capacity: usize, max_datagram: usize) -> (Relay, Ends, Taken) {
+    let (out_tx, out) = mpsc::unbounded_channel::<Out>();
+    let (dg_tx, dg_rx) = mpsc::channel::<Bytes>(1024);
+    let (ctl_tx, ctl_rx) = oneshot::channel::<(ControlReader, ControlWriter)>();
+    let (st_tx, st_rx) = mpsc::channel::<StreamReceiver>(MAX_INBOUND);
+    let (closed_tx, closed_rx) = watch::channel(false);
+
+    // The control stream is two byte pipes: what the engine writes comes out of
+    // one, what the pilot sent goes into the other. The pilot speaks first,
+    // exactly as over QUIC.
+    let (ctl_in_engine, control_in) = tokio::io::duplex(64 * 1024);
+    let (ctl_out_engine, control_out) = tokio::io::duplex(64 * 1024);
+    let reader: ControlReader = tokio::io::BufReader::new(Box::new(ctl_in_engine));
+    let writer: ControlWriter = Box::new(ctl_out_engine);
+    let _ = ctl_tx.send((reader, writer));
+
+    let ends = Ends {
+        out,
+        datagrams: dg_tx,
+        control_in,
+        control_out,
+        inbound: Inbound::new(st_tx),
+        queued: Arc::default(),
+        bytes_tx: Arc::default(),
+        rtt: Arc::default(),
+        closed: closed_tx,
+        pieces: Arc::new(Semaphore::new(1)),
+        stop: Arc::new(Notify::new()),
+    };
+    let relay = Relay {
+        out: out_tx,
+        queued: ends.queued.clone(),
+        capacity,
+        max_datagram,
+        bytes_tx: ends.bytes_tx.clone(),
+        rtt: ends.rtt.clone(),
+        rate: Mutex::new(Rate {
+            at: Instant::now(),
+            bytes: 0,
+        }),
+        closed: closed_rx,
+        last_stream: Mutex::new(0),
+        piece: ends.pieces.clone(),
+        stop: ends.stop.clone(),
+    };
+    let taken = Taken {
+        datagrams: dg_rx,
+        control: ctl_rx,
+        streams: st_rx,
+    };
+    (relay, ends, taken)
 }
 
 /// Dial the relay, attach to `session_id`, and wait until the cloud has
@@ -393,42 +515,20 @@ pub(crate) async fn connect(
         other => anyhow::bail!("unexpected relay reply {other:?}"),
     }
 
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
-    let (dg_tx, dg_rx) = mpsc::channel::<Bytes>(1024);
-    let (ctl_tx, ctl_rx) = oneshot::channel::<(ControlReader, ControlWriter)>();
-    let (st_tx, st_rx) = mpsc::channel::<StreamReceiver>(MAX_INBOUND);
-    let mut inbound = Inbound::new(st_tx);
-    let pieces = Arc::new(Semaphore::new(1));
-    let stop = Arc::new(Notify::new());
-    let (closed_tx, closed_rx) = watch::channel(false);
-    let queued = Arc::new(AtomicUsize::new(0));
-    let bytes_tx = Arc::new(AtomicU64::new(0));
-    let rtt = Arc::new(Mutex::new(RttSample::default()));
-
-    // The control stream is two byte pipes: what the engine writes is framed
-    // out as `KIND_CONTROL`; what arrives as `KIND_CONTROL` is fed to what
-    // the engine reads. The pilot speaks first, exactly as over QUIC.
-    let (ctl_in_engine, mut ctl_in_task) = tokio::io::duplex(64 * 1024);
-    let (ctl_out_engine, mut ctl_out_task) = tokio::io::duplex(64 * 1024);
-    let reader: ControlReader = tokio::io::BufReader::new(Box::new(ctl_in_engine));
-    let writer: ControlWriter = Box::new(ctl_out_engine);
-    let _ = ctl_tx.send((reader, writer));
-
-    let relay = Relay {
-        out: out_tx,
-        queued: queued.clone(),
-        capacity,
-        bytes_tx: bytes_tx.clone(),
-        rtt: rtt.clone(),
-        rate: Mutex::new(Rate {
-            at: Instant::now(),
-            bytes: 0,
-        }),
-        closed: closed_rx,
-        last_stream: Mutex::new(0),
-        piece: pieces.clone(),
-        stop: stop.clone(),
-    };
+    let (relay, ends, taken) = pipes(capacity, MAX_DATAGRAM);
+    let Ends {
+        out: mut out_rx,
+        datagrams: dg_tx,
+        mut control_in,
+        mut control_out,
+        mut inbound,
+        queued,
+        bytes_tx,
+        rtt,
+        closed: closed_tx,
+        pieces,
+        stop,
+    } = ends;
 
     tokio::spawn(async move {
         let mut ping = tokio::time::interval(Duration::from_secs(1));
@@ -466,7 +566,7 @@ pub(crate) async fn connect(
                             None => break "session dropped".to_string(),
                         }
                     }
-                    n = ctl_out_task.read(&mut ctl_buf) => {
+                    n = control_out.read(&mut ctl_buf) => {
                         match n {
                             Ok(0) | Err(_) => break "control writer closed".to_string(),
                             Ok(n) => {
@@ -489,7 +589,7 @@ pub(crate) async fn connect(
                                         }
                                     }
                                     Some(KIND_CONTROL) => {
-                                        let ok = ctl_in_task.write_all(&b[1..]).await.is_ok();
+                                        let ok = control_in.write_all(&b[1..]).await.is_ok();
                                         if !ok {
                                             break "control reader closed".to_string();
                                         }
@@ -503,11 +603,7 @@ pub(crate) async fn connect(
                                     let sent = u64::from_be_bytes(p[..8].try_into().unwrap());
                                     let now = epoch.elapsed().as_micros() as u64;
                                     let ms = now.saturating_sub(sent) as f64 / 1000.0;
-                                    let mut r = rtt.lock().unwrap();
-                                    r.rtt_ms = ms;
-                                    if r.min_rtt_ms == 0.0 || ms < r.min_rtt_ms {
-                                        r.min_rtt_ms = ms;
-                                    }
+                                    rtt.lock().unwrap().note(ms);
                                 }
                             }
                             Some(Ok(Message::Text(t))) => {
@@ -551,7 +647,7 @@ pub(crate) async fn connect(
         let _ = closed_tx.send(true);
     });
 
-    Ok(Session::from_relay(id, relay, dg_rx, ctl_rx, st_rx))
+    Ok(Session::from_relay(id, relay, taken))
 }
 
 #[cfg(test)]
@@ -631,6 +727,7 @@ mod tests {
             out,
             queued: Arc::default(),
             capacity: 1 << 20,
+            max_datagram: MAX_DATAGRAM,
             bytes_tx: Arc::default(),
             rtt: Arc::default(),
             rate: Mutex::new(Rate {

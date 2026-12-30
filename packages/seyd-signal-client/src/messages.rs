@@ -51,6 +51,9 @@ pub struct Announce {
     /// connects (ADR 0010). The cloud offers a relay to pilots only if so.
     #[serde(default)]
     pub relay: bool,
+    /// Whether this robot answers WebRTC offers (ADR 0014).
+    #[serde(default)]
+    pub webrtc: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -77,6 +80,14 @@ pub enum Outbound {
     SessionEnded {
         session_id: String,
         reason: String,
+    },
+    /// The answer to a pilot's `rtc-offer`: `sdp`, or why there is none.
+    RtcAnswer {
+        session_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sdp: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
 }
 
@@ -123,6 +134,11 @@ pub enum Inbound {
         #[serde(default)]
         pilot_ip: Option<String>,
     },
+    /// A pilot wants this session over WebRTC (ADR 0014).
+    RtcOffer {
+        session_id: String,
+        sdp: String,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -149,6 +165,7 @@ mod tests {
             p2p_hint: "likely".into(),
             max_sessions: 4,
             relay: true,
+            webrtc: true,
         };
         let v = serde_json::to_value(Outbound::Announce(a)).unwrap();
         assert_eq!(v["type"], "announce");
@@ -162,7 +179,24 @@ mod tests {
             Inbound::PilotConnecting { role, .. } => assert_eq!(role, Role::Observer),
             _ => panic!(),
         }
+        let m: Inbound =
+            serde_json::from_str(r#"{"type":"rtc-offer","session_id":"abc","sdp":"v=0"}"#).unwrap();
+        assert!(matches!(m, Inbound::RtcOffer { sdp, .. } if sdp == "v=0"));
         let m: Inbound = serde_json::from_str(r#"{"type":"something-new","x":1}"#).unwrap();
         assert!(matches!(m, Inbound::Unknown));
+    }
+
+    #[test]
+    fn an_answer_carries_the_description_or_the_reason() {
+        let v = serde_json::to_value(Outbound::RtcAnswer {
+            session_id: "abc".into(),
+            sdp: None,
+            error: Some("unknown-session".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"type": "rtc-answer", "session_id": "abc", "error": "unknown-session"})
+        );
     }
 }

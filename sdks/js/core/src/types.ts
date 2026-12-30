@@ -1,5 +1,7 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
+import type { RtcStats } from './transport.js';
+
 export type ChannelKind = 'video' | 'sensor' | 'command';
 
 export interface ChannelInfo {
@@ -72,10 +74,13 @@ export interface Offer {
   nat_report: NatReport | null;
   channels: ChannelInfo[];
   relay?: RelayOffer | null;
+  /** The robot answers WebRTC offers (ADR 0014). */
+  webrtc?: boolean;
 }
 
 /**
- * 'p2p': a direct WebTransport session to the robot — the product.
+ * 'p2p': a direct session to the robot — the product. `pathLabel` is `webrtc`
+ * when it runs over WebRTC (ADR 0014) and the candidate's label over QUIC.
  * 'relay': the same bytes carried through the Seyd cloud because no direct
  * path connected (ADR 0010). Higher latency, metered, always shown as such.
  */
@@ -109,6 +114,8 @@ export interface AgentStats {
   rtt_ms?: number; min_rtt_ms?: number; cwnd?: number; delivery_kbps?: number;
   [k: string]: unknown;
   abr_bitrate_kbps?: number; abr_ceiling_kbps?: number; abr_fec_delta?: number; abr_fec_key?: number; abr_reason?: string;
+  /** What the link is estimated to carry, on WebRTC; 0 elsewhere. */
+  estimate_kbps?: number;
   /** What messages on streams used over the last second, in kbps, for the busiest session (ADR 0013). */
   message_kbps?: number;
   abr_loss_pct?: number; abr_loss_pilot_pct?: number;
@@ -152,6 +159,13 @@ export interface PilotStats {
   /** Loss vs the agent's own send count, over the last ~5 s of agent-stats samples. */
   lossTruePct: number | null;
   pathLabel: string | null;
+  /**
+   * Set in a WebRTC session: the browser's own counters. `chunksRx`,
+   * `chunksMissing`, the frame counts and the loss are then taken from it (a
+   * chunk is an RTP packet), `presentationDelayMs` is the time a frame waits in
+   * the browser's buffer, and `g2gP50Ms` stays null.
+   */
+  webrtc?: RtcStats | null;
   /** Which transport carries this session, once connected. */
   transport: TransportKind | null;
   // Short aliases (same values) for HUDs and tests.

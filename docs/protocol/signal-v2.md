@@ -14,12 +14,14 @@ that is a separate socket per party per session.
 | R→S | `auth` | `v: 2`, `role: "robot"`, `robot_id`, `public_key` (base64 Ed25519, 32 bytes), `sig` (base64 Ed25519 signature over the raw nonce bytes), `agent_version` |
 | S→R | `auth-ok` | `robot_id` |
 | S→R | `denied` | `reason` — then close |
-| R→S | `announce` | `candidates: [{url, label, priority, needs_probe, family: 4\|6}]`, `cert_fingerprints: [hex sha256]`, `alpns: ["h3"]`, `nat_report`, `channels: [{id, kind, name, codec, fps}]`, `p2p_hint: "likely"\|"lan-only"\|"none"`, `max_sessions`, `relay: bool` (will serve a relayed session; absent = false) — sent after `auth-ok` and again whenever anything in it changes |
+| R→S | `announce` | `candidates: [{url, label, priority, needs_probe, family: 4\|6}]`, `cert_fingerprints: [hex sha256]`, `alpns: ["h3"]`, `nat_report`, `channels: [{id, kind, name, codec, fps}]`, `p2p_hint: "likely"\|"lan-only"\|"none"`, `max_sessions`, `relay: bool` (will serve a relayed session; absent = false), `webrtc: bool` (answers `rtc-offer`; absent = false) — sent after `auth-ok` and again whenever anything in it changes |
 | R→S | `heartbeat` | `sessions: [session_id]`, `status?` (free-form object shown in the console) — every 5 s |
 | S→R | `pilot-connecting` | `session_id`, `pilot_ip`, `role: "driver"\|"observer"`, `direction: "robot-listens"` |
 | S→R | `punch` | `session_id`, `pilot_ip` — pilot is retrying; reopen the NAT hole without touching existing sessions |
 | S→R | `session-revoked` | `session_id`, `reason` — also how a robot learns a pilot left: `pilot-disconnected`, `pilot-abort`, `revoked`, `relay-closed` |
 | S→R | `relay-open` | `session_id`, `url`, `token`, `role`, `pilot_ip` — the pilot's race failed and it is waiting on the relay; dial `url`, attach with `token` (ADR 0010) |
+| S→R | `rtc-offer` | `session_id`, `sdp` — the pilot's WebRTC offer (ADR 0014, below) |
+| R→S | `rtc-answer` | `session_id`, and `sdp` or `error` |
 | R→S | `session-accepted` | `session_id`, `path_label` |
 | R→S | `session-ended` | `session_id`, `reason` |
 
@@ -35,10 +37,12 @@ Production enrolment tokens are PLAN.md §2.5 and not part of this milestone.
 | P→S | `auth` | `v: 2`, `role: "pilot"`, `token?` |
 | S→P | `auth-ok` | `subject` |
 | P→S | `connect` | `robot_id`, `client: {kind, alpn: "h3"}` |
-| S→P | `offer` | `session_id`, `robot_id`, `role`, `candidates`, `cert_fingerprints`, `p2p_hint`, `direction`, `nat_report`, `channels`, `relay: {url, token} \| null` — present only when the robot announced `relay` and the server allows it |
+| S→P | `offer` | `session_id`, `robot_id`, `role`, `candidates`, `cert_fingerprints`, `p2p_hint`, `direction`, `nat_report`, `channels`, `relay: {url, token} \| null` — present only when the robot announced `relay` and the server allows it; `webrtc: bool` — the robot answers `rtc-offer` |
 | S→P | `robot-offline` | `robot_id` |
 | S→P | `denied` | `reason` |
 | P→S | `retry` | `session_id` — asks the cloud to send `punch` to the robot |
+| P→S | `rtc-offer` | `session_id`, `sdp` — at most 64 KB |
+| S→P | `rtc-answer` | `session_id`, and `sdp` or `error` |
 | P→S | `abort` | `session_id` |
 | P→S | `report` | `session_id`, `outcome: "p2p"\|"relay"\|"failed"`, `failure_reason?`, `path_label?`, `metrics?` |
 | S→P | `peer-disconnected` | `session_id` |
@@ -85,10 +89,32 @@ Clarifications (from the first implementation):
   control stream is authoritative and replaces it.
 * Console `auth` outside dev mode is refused (`token-rejected`) until OIDC lands.
 
+## WebRTC (ADR 0014)
+
+After an `offer` with `webrtc: true` a pilot may send one SDP offer for the
+session: after its QUIC race failed, or instead of racing. The server passes it to
+the robot unread, and the answer back. Both descriptions are complete: there are
+no later messages with addresses.
+
+`error` is one of `unknown-session` (the robot was not told about it, or it has
+ended), `not-offered` (the robot does not answer WebRTC, or the offer is too
+large), `bad-offer` and `bad-answer`. The pilot then goes on to the relay.
+
+The offer has one `recvonly` H.264 video line and three data channels:
+
+| Label | Kind | Carries |
+|---|---|---|
+| `datagrams` | unordered, 0 retransmits | one datagram per message, as `kind 1` below |
+| `control` | reliable, ordered | the control stream as NDJSON, any split, as `kind 2` below |
+| `streams` | reliable, ordered | pieces of one-way streams: a `kind 3` frame below without its first byte |
+
+An SDP answer admits nobody. The pilot's first message on `control` is `hello`
+with its token, and the robot sends no video before it has verified it (ADR 0012).
+
 ## Relay (ADR 0010)
 
 Path `/relay`, one WebSocket per party per session, opened by the **pilot
-first** and only after its candidate race failed. The server never looks
+first** and only after its direct attempts failed. The server never looks
 inside frames.
 
 | dir | message | notes |

@@ -51,6 +51,11 @@ pub struct AgentConfig {
     /// chooses after its candidate race fails; this only says whether the
     /// robot will serve it. Off means such pilots get a diagnosis instead.
     pub relay: bool,
+    /// Answer pilots that ask for the session over WebRTC (ADR 0014). Each such
+    /// session takes a UDP port of its own on every local address. The video has
+    /// to be H.264; a robot whose first video channel is anything else does not
+    /// offer it.
+    pub webrtc: bool,
     /// Admit pilots that present no session token (ADR 0012). For a local
     /// development cloud, which accepts pilots without one; never for a robot
     /// that moves or a camera that matters. `SEYD_ALLOW_ANONYMOUS_PILOTS=1`
@@ -81,6 +86,7 @@ impl Default for AgentConfig {
             channels: Vec::new(),
             agent_version: concat!("seyd-core/", env!("CARGO_PKG_VERSION")).into(),
             relay: true,
+            webrtc: true,
             allow_anonymous_pilots: false,
             message_share: DEFAULT_MESSAGE_SHARE,
         }
@@ -225,6 +231,7 @@ impl Agent {
                 &specs,
                 cfg.max_sessions,
                 cfg.relay,
+                offers_webrtc(&cfg, &specs),
             )?)
             .await;
 
@@ -451,6 +458,15 @@ async fn maintain(
                             tracing::warn!(session = %session_id, "relay-open ignored: relay disabled in config");
                         }
                     }
+                    seyd_signal_client::Event::RtcOffer { session_id, sdp } => {
+                        let offered = offers_webrtc(&lc.cfg, &lc.specs);
+                        let only = lc.cfg.host_override.as_deref().and_then(|h| h.parse().ok());
+                        if offered {
+                            tokio::spawn(open_webrtc(lc.engine.clone(), lc.signal.clone(), session_id, sdp, only));
+                        } else {
+                            lc.signal.rtc_answer(&session_id, Err("not-offered".into()));
+                        }
+                    }
                     seyd_signal_client::Event::Denied { reason } => {
                         tracing::error!(%reason, "signal denied");
                         if host.send(AgentEvent::SignalDenied { reason }).await.is_err() { break }
@@ -613,6 +629,7 @@ async fn announce(lc: &mut Lifecycle, host: &mpsc::Sender<AgentEvent>) -> bool {
         &lc.specs,
         lc.cfg.max_sessions,
         lc.cfg.relay,
+        offers_webrtc(&lc.cfg, &lc.specs),
     ) {
         Ok(a) => {
             let report = a.nat_report.clone();
@@ -695,7 +712,7 @@ async fn open_relay(
     token: String,
     pilot_ip: Option<String>,
 ) {
-    let id = RELAY_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let id = OTHER_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     tracing::info!(session = %session_id, %url, pilot_ip = ?pilot_ip, "pilot on the relay; dialling");
     match seyd_transport::Session::relay(
         id,
@@ -711,9 +728,52 @@ async fn open_relay(
     }
 }
 
-/// Session ids for relayed sessions: the endpoint numbers its own from 1, so
-/// these start high enough never to collide.
-static RELAY_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
+/// Whether pilots may ask for WebRTC: allowed, and with a picture every browser
+/// can decode, or none.
+fn offers_webrtc(cfg: &AgentConfig, specs: &[ChannelSpec]) -> bool {
+    let video = specs.iter().find(|s| s.kind == crate::ChannelKind::Video);
+    cfg.webrtc && video.map_or(true, |v| v.codec.starts_with("avc1") || v.codec == "h264")
+}
+
+/// Answer a pilot's WebRTC offer and hand the session to the engine once it
+/// has connected (ADR 0014).
+async fn open_webrtc(
+    engine: Engine,
+    signal: seyd_signal_client::Handle,
+    session_id: String,
+    offer: String,
+    only: Option<IpAddr>,
+) {
+    if !engine.expects(&session_id).await {
+        tracing::warn!(session = %session_id, "webrtc offer for a session the cloud did not announce");
+        return signal.rtc_answer(&session_id, Err("unknown-session".into()));
+    }
+    let sockets = seyd_nat::ice_sockets(only).await;
+    let cfg = seyd_transport::rtc::RtcConfig {
+        sockets: sockets.into_iter().map(|s| (s.socket, s.public)).collect(),
+        max_kbps: engine.ceiling_kbps(0),
+        send_buffer: TransportConfig::default().datagram_send_buffer,
+    };
+    let answered = match seyd_transport::rtc::answer(&offer, cfg) {
+        Ok((sdp, answered)) => {
+            signal.rtc_answer(&session_id, Ok(sdp));
+            answered
+        }
+        Err(e) => {
+            tracing::warn!(session = %session_id, error = %e, "webrtc offer refused");
+            return signal.rtc_answer(&session_id, Err("bad-offer".into()));
+        }
+    };
+    let id = OTHER_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    match answered.connect(id).await {
+        Ok(session) => engine.serve(session),
+        Err(e) => tracing::warn!(session = %session_id, error = %e, "webrtc did not connect"),
+    }
+}
+
+/// Session ids for relayed and WebRTC sessions: the endpoint numbers its own
+/// from 1, so these start high enough never to collide.
+static OTHER_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 40);
 
 fn build_announce(
     gathered: &seyd_nat::Gathered,
@@ -721,6 +781,7 @@ fn build_announce(
     specs: &[ChannelSpec],
     max_sessions: u32,
     relay: bool,
+    webrtc: bool,
 ) -> anyhow::Result<Announce> {
     Ok(Announce {
         candidates: gathered
@@ -756,6 +817,7 @@ fn build_announce(
             .replace("lanonly", "lan-only"),
         max_sessions,
         relay,
+        webrtc,
     })
 }
 

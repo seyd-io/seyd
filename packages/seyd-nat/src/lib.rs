@@ -6,9 +6,10 @@
 //! narrow one: **make the agent reachable as a server**. In descending order
 //! of reliability that is an installed router port mapping, global IPv6, a
 //! STUN-reflexive address plus hole punching, and a manually forwarded port.
-//! Port-restricted and symmetric NAT are unreachable by construction while the
-//! pilot is a browser (PROTOTYPE.md, "NAT traversal — why this is not ICE").
-//! There is no relay: what this crate cannot make reachable is reported in
+//! Port-restricted and symmetric NAT are unreachable that way while the pilot is a
+//! browser (PROTOTYPE.md, "NAT traversal — why this is not ICE"). WebRTC, where
+//! both ends probe, takes its own sockets ([`ice_sockets`], ADR 0014).
+//! What this crate cannot make reachable is reported in
 //! [`NatReport`] so the pilot can tell the operator how to fix the network.
 //!
 //! Everything runs on the UDP sockets the QUIC server will later own
@@ -17,6 +18,7 @@
 
 pub mod addr;
 pub mod gather;
+pub mod ice;
 pub mod ifaces;
 pub mod portmap;
 pub mod socket;
@@ -24,6 +26,7 @@ pub mod stun;
 
 pub use addr::{format_host, is_global};
 pub use gather::{gather, Candidate, GatherOpts, Gathered, Hint, NatReport};
+pub use ice::{ice_sockets, IceSocket};
 pub use portmap::{map_port, renew, MapProtocol, PortMapping};
 pub use socket::bind_sockets;
 pub use stun::{discover, NatDiscovery, NatType};

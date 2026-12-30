@@ -1,11 +1,12 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
 // What the engine needs from a transport: datagrams in and out, one control
-// byte stream, and a close signal. Two implementations — the WebTransport
-// session that is the product, and the cloud relay (ADR 0010) that carries the
-// same bytes over a WebSocket when no direct path connected. The engine cannot
-// tell them apart by behaviour, only by `kind`, and it shows that kind rather
-// than hiding it.
+// byte stream, and a close signal. Three implementations: a WebTransport
+// session, a WebRTC one (ADR 0014), and the cloud relay (ADR 0010) that carries
+// the same bytes over a WebSocket when no direct path connected. WebRTC brings
+// video as decoded pictures; otherwise the engine cannot tell them apart by
+// behaviour, only by `kind` and `label`, and it shows those rather than hiding
+// them.
 import { TransportKind } from './types.js';
 
 export interface ControlPipe {
@@ -81,15 +82,14 @@ export class RelayError extends Error {
 }
 
 /**
- * The cloud relay as a Transport. One WebSocket to the signal server's
- * `/relay`; the first message attaches to the session with the token from the
- * offer, and the robot is only dialled by the cloud once we have. Binary
- * frames are `[kind, ...payload]`; nothing else crosses.
+ * A transport over one connection that carries whole messages, each
+ * `[kind, ...payload]`: the relay's WebSocket, or the page's WebRTC data
+ * channels. Subclasses move the frames; the streams are made here.
  */
-export class RelayTransport implements Transport {
-  readonly kind = 'relay' as const;
-  readonly label = 'relay';
-  readonly maxDatagramSize = RELAY_MAX_DATAGRAM;
+abstract class FramedTransport implements Transport {
+  abstract readonly kind: TransportKind;
+  abstract readonly label: string;
+  abstract readonly maxDatagramSize: number;
   readonly streams: ReadableStream<ReadableStream<Uint8Array>>;
   readonly datagrams: ReadableStream<Uint8Array>;
   readonly closed: Promise<string>;
@@ -103,11 +103,119 @@ export class RelayTransport implements Transport {
   private resolveClosed!: (reason: string) => void;
   private done = false;
 
-  private constructor(private ws: WebSocket) {
+  constructor() {
     this.datagrams = new ReadableStream<Uint8Array>({ start: (c) => { this.dgCtl = c; } });
     this.ctlReadable = new ReadableStream<Uint8Array>({ start: (c) => { this.ctlCtl = c; } });
     this.streams = new ReadableStream<ReadableStream<Uint8Array>>({ start: (c) => { this.streamsCtl = c; } });
     this.closed = new Promise<string>((r) => { this.resolveClosed = r; });
+  }
+
+  protected abstract sendFrame(frame: Uint8Array): void;
+  protected abstract get open(): boolean;
+  /** Stream bytes handed over and not yet sent. */
+  protected abstract get streamBuffered(): number;
+  /** Whether a datagram may go now; one that would wait is dropped instead. */
+  protected abstract get datagramRoom(): boolean;
+  abstract close(): void;
+
+  protected onFrame(u8: Uint8Array): void {
+    if (u8.length < 1) return;
+    const payload = u8.subarray(1);
+    try {
+      if (u8[0] === RELAY_KIND_DATAGRAM) this.dgCtl.enqueue(payload);
+      else if (u8[0] === RELAY_KIND_CONTROL) this.ctlCtl?.enqueue(payload);
+      else if (u8[0] === RELAY_KIND_STREAM && payload.length >= 5) this.onStreamPiece(payload);
+    } catch { /* stream closed */ }
+  }
+
+  /** `[stream u32 BE, flags u8, bytes]`: a piece of a stream the robot numbered. */
+  private onStreamPiece(p: Uint8Array): void {
+    const id = new DataView(p.buffer, p.byteOffset).getUint32(0);
+    let ctl = this.inbound.get(id);
+    if (!ctl) {
+      if (id <= this.lastInbound) return; // one we already gave up on
+      this.lastInbound = id;
+      this.streamsCtl.enqueue(new ReadableStream<Uint8Array>({
+        start: (c) => { ctl = c; },
+        cancel: () => { this.inbound.delete(id); },
+      }));
+      this.inbound.set(id, ctl!);
+    }
+    if (p[4] & STREAM_RESET) { this.inbound.delete(id); ctl!.error(new Error('stream reset')); return; }
+    if (p.length > 5) ctl!.enqueue(p.subarray(5));
+    if (p[4] & STREAM_FIN) { this.inbound.delete(id); ctl!.close(); }
+  }
+
+  async openStream(): Promise<WritableStream<Uint8Array>> {
+    const id = ++this.lastOutbound;
+    const piece = (flags: number, data: Uint8Array): void => {
+      if (!this.open) throw new Error('connection closed');
+      const p = new Uint8Array(5 + data.length);
+      new DataView(p.buffer).setUint32(0, id);
+      p[4] = flags;
+      p.set(data, 5);
+      this.sendFrame(this.frame(RELAY_KIND_STREAM, p));
+    };
+    piece(0, new Uint8Array(0));
+    return new WritableStream<Uint8Array>({
+      write: async (data, ctl) => {
+        for (let i = 0; i < data.length; i += RELAY_PIECE) {
+          // Neither connection has an event for "drained" that reaches here, so look again shortly.
+          while (this.open && this.streamBuffered > RELAY_STREAM_BUFFERED) {
+            await new Promise((r) => setTimeout(r, 5));
+          }
+          if (ctl.signal.aborted) return;
+          piece(0, data.subarray(i, i + RELAY_PIECE));
+        }
+      },
+      close: () => piece(STREAM_FIN, new Uint8Array(0)),
+      abort: () => { try { piece(STREAM_RESET, new Uint8Array(0)); } catch { /* closed */ } },
+    });
+  }
+
+  sendDatagram(u8: Uint8Array): void {
+    if (this.open && this.datagramRoom) this.sendFrame(this.frame(RELAY_KIND_DATAGRAM, u8));
+  }
+
+  async openControl(): Promise<ControlPipe> {
+    const writable = new WritableStream<Uint8Array>({
+      write: (chunk) => { if (this.open) this.sendFrame(this.frame(RELAY_KIND_CONTROL, chunk)); },
+    });
+    return { readable: this.ctlReadable, writable };
+  }
+
+  private frame(kind: number, payload: Uint8Array): Uint8Array {
+    const out = new Uint8Array(payload.length + 1);
+    out[0] = kind;
+    out.set(payload, 1);
+    return out;
+  }
+
+  protected finish(reason: string): void {
+    if (this.done) return;
+    this.done = true;
+    try { this.dgCtl.close(); } catch { /* ignore */ }
+    try { this.ctlCtl?.close(); } catch { /* ignore */ }
+    try { this.streamsCtl.close(); } catch { /* ignore */ }
+    for (const c of this.inbound.values()) { try { c.error(new Error(reason)); } catch { /* ignore */ } }
+    this.inbound.clear();
+    this.resolveClosed(reason);
+  }
+}
+
+/**
+ * The cloud relay as a Transport. One WebSocket to the signal server's
+ * `/relay`; the first message attaches to the session with the token from the
+ * offer, and the robot is only dialled by the cloud once we have. Binary
+ * frames are `[kind, ...payload]`; nothing else crosses.
+ */
+export class RelayTransport extends FramedTransport {
+  readonly kind = 'relay' as const;
+  readonly label = 'relay';
+  readonly maxDatagramSize = RELAY_MAX_DATAGRAM;
+
+  private constructor(private ws: WebSocket) {
+    super();
     ws.onmessage = (ev) => this.onMessage(ev);
     ws.onclose = (ev) => this.finish(`relay socket closed (${ev.code}${ev.reason ? ' ' + ev.reason : ''})`);
     ws.onerror = () => this.finish('relay socket error');
@@ -150,93 +258,85 @@ export class RelayTransport implements Transport {
       if (msg.type === 'relay-closed' || msg.type === 'denied') this.finish(`relay ${msg.type}: ${msg.reason ?? 'unknown'}`);
       return;
     }
-    const u8 = new Uint8Array(ev.data as ArrayBuffer);
-    if (u8.length < 1) return;
-    const payload = u8.subarray(1);
-    try {
-      if (u8[0] === RELAY_KIND_DATAGRAM) this.dgCtl.enqueue(payload);
-      else if (u8[0] === RELAY_KIND_CONTROL) this.ctlCtl?.enqueue(payload);
-      else if (u8[0] === RELAY_KIND_STREAM && payload.length >= 5) this.onStreamPiece(payload);
-    } catch { /* stream closed */ }
+    this.onFrame(new Uint8Array(ev.data as ArrayBuffer));
   }
 
-  /** `[stream u32 BE, flags u8, bytes]`: a piece of a stream the robot numbered. */
-  private onStreamPiece(p: Uint8Array): void {
-    const id = new DataView(p.buffer, p.byteOffset).getUint32(0);
-    let ctl = this.inbound.get(id);
-    if (!ctl) {
-      if (id <= this.lastInbound) return; // one we already gave up on
-      this.lastInbound = id;
-      this.streamsCtl.enqueue(new ReadableStream<Uint8Array>({
-        start: (c) => { ctl = c; },
-        cancel: () => { this.inbound.delete(id); },
-      }));
-      this.inbound.set(id, ctl!);
-    }
-    if (p[4] & STREAM_RESET) { this.inbound.delete(id); ctl!.error(new Error('stream reset')); return; }
-    if (p.length > 5) ctl!.enqueue(p.subarray(5));
-    if (p[4] & STREAM_FIN) { this.inbound.delete(id); ctl!.close(); }
-  }
-
-  async openStream(): Promise<WritableStream<Uint8Array>> {
-    const id = ++this.lastOutbound;
-    const piece = (flags: number, data: Uint8Array): void => {
-      if (this.ws.readyState !== WebSocket.OPEN) throw new Error('relay socket closed');
-      const p = new Uint8Array(5 + data.length);
-      new DataView(p.buffer).setUint32(0, id);
-      p[4] = flags;
-      p.set(data, 5);
-      this.ws.send(this.frame(RELAY_KIND_STREAM, p));
-    };
-    piece(0, new Uint8Array(0));
-    return new WritableStream<Uint8Array>({
-      write: async (data, ctl) => {
-        for (let i = 0; i < data.length; i += RELAY_PIECE) {
-          // A WebSocket has no event for "drained", so look again shortly.
-          while (this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount > RELAY_STREAM_BUFFERED) {
-            await new Promise((r) => setTimeout(r, 5));
-          }
-          if (ctl.signal.aborted) return;
-          piece(0, data.subarray(i, i + RELAY_PIECE));
-        }
-      },
-      close: () => piece(STREAM_FIN, new Uint8Array(0)),
-      abort: () => { try { piece(STREAM_RESET, new Uint8Array(0)); } catch { /* closed */ } },
-    });
-  }
-
-  sendDatagram(u8: Uint8Array): void {
-    if (this.ws.readyState !== WebSocket.OPEN || this.ws.bufferedAmount > RELAY_MAX_BUFFERED) return;
-    this.ws.send(this.frame(RELAY_KIND_DATAGRAM, u8));
-  }
-
-  async openControl(): Promise<ControlPipe> {
-    const writable = new WritableStream<Uint8Array>({
-      write: (chunk) => { if (this.ws.readyState === WebSocket.OPEN) this.ws.send(this.frame(RELAY_KIND_CONTROL, chunk)); },
-    });
-    return { readable: this.ctlReadable, writable };
-  }
-
-  private frame(kind: number, payload: Uint8Array): Uint8Array {
-    const out = new Uint8Array(payload.length + 1);
-    out[0] = kind;
-    out.set(payload, 1);
-    return out;
-  }
-
-  private finish(reason: string): void {
-    if (this.done) return;
-    this.done = true;
-    try { this.dgCtl.close(); } catch { /* ignore */ }
-    try { this.ctlCtl?.close(); } catch { /* ignore */ }
-    try { this.streamsCtl.close(); } catch { /* ignore */ }
-    for (const c of this.inbound.values()) { try { c.error(new Error(reason)); } catch { /* ignore */ } }
-    this.inbound.clear();
-    this.resolveClosed(reason);
-  }
+  protected get open(): boolean { return this.ws.readyState === WebSocket.OPEN; }
+  protected get streamBuffered(): number { return this.ws.bufferedAmount; }
+  protected get datagramRoom(): boolean { return this.ws.bufferedAmount <= RELAY_MAX_BUFFERED; }
+  protected sendFrame(f: Uint8Array): void { this.ws.send(f as Uint8Array<ArrayBuffer>); }
 
   close(): void {
     try { this.ws.close(1000, 'bye'); } catch { /* ignore */ }
+    this.finish('closed');
+  }
+}
+
+/** From the page's WebRTC connection to the engine. */
+export type FromRtc =
+  | { t: 'data'; frame: Uint8Array }
+  | { t: 'buffered'; bytes: number }
+  | { t: 'frame'; frame: VideoFrame }
+  | { t: 'stats'; stats: RtcStats }
+  | { t: 'closed'; reason: string };
+/** From the engine to the page's WebRTC connection. */
+export type ToRtc = { t: 'data'; frame: Uint8Array } | { t: 'close' };
+
+/** What the browser reports about a WebRTC session. Counters run from its start. */
+export interface RtcStats {
+  packetsReceived: number;
+  packetsLost: number;
+  bytesReceived: number;
+  framesReceived: number;
+  framesDecoded: number;
+  framesDropped: number;
+  keyFramesDecoded: number;
+  freezeCount: number;
+  /** Time a frame waits in the browser's buffer, over the last second. */
+  bufferMs: number | null;
+}
+
+/**
+ * A WebRTC session as a Transport (ADR 0014). Browsers have WebRTC only on the
+ * page's own thread, so the connection lives there (`rtc.ts`) and this end,
+ * which may be in the worker, talks to it over a MessagePort. Video does not
+ * pass here as datagrams: the browser receives and decodes it, and hands over
+ * pictures.
+ */
+export class WebRtcTransport extends FramedTransport {
+  readonly kind = 'p2p' as const;
+  readonly label = 'webrtc';
+  readonly maxDatagramSize = 1100;
+  onPicture: ((f: VideoFrame) => void) | null = null;
+  onStats: ((s: RtcStats) => void) | null = null;
+  private live = true;
+  private buffered = 0;
+
+  constructor(private port: MessagePort) {
+    super();
+    port.onmessage = (ev: MessageEvent<FromRtc>) => {
+      const m = ev.data;
+      switch (m.t) {
+        case 'data': this.onFrame(m.frame); break;
+        case 'buffered': this.buffered = Math.max(0, this.buffered - m.bytes); break;
+        case 'frame': if (this.live && this.onPicture) this.onPicture(m.frame); else m.frame.close(); break;
+        case 'stats': this.onStats?.(m.stats); break;
+        case 'closed': this.live = false; this.finish(m.reason); break;
+      }
+    };
+  }
+
+  protected get open(): boolean { return this.live; }
+  protected get streamBuffered(): number { return this.buffered; }
+  protected get datagramRoom(): boolean { return true; }
+  protected sendFrame(frame: Uint8Array): void {
+    if (frame[0] === RELAY_KIND_STREAM) this.buffered += frame.length;
+    this.port.postMessage({ t: 'data', frame } satisfies ToRtc, [frame.buffer]);
+  }
+
+  close(): void {
+    if (this.live) this.port.postMessage({ t: 'close' } satisfies ToRtc);
+    this.live = false;
     this.finish('closed');
   }
 }

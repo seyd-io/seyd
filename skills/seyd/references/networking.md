@@ -40,9 +40,29 @@ A page on a public origin is refused a connection to a private address
 unless the user allows Chrome's local-network-access prompt; a same-LAN
 pilot then falls through `host` to a hairpin over `srflx` or `portmap`.
 
+## WebRTC, when QUIC does not connect
+
+If the race fails and the robot offers WebRTC (on by default; needs H.264 on
+the first video channel), the engine tries it next: `connecting` stays the
+state, `pathLabel` becomes `webrtc`, `transport` stays `'p2p'`. Channels,
+roles, commands and messages work the same. What differs, and what the plan
+has to say:
+
+- Only the first video channel is carried. Several cameras need QUIC.
+- `g2gP50Ms` is `null`; `PilotStats.webrtc` holds the browser's counters.
+- Each session takes a random UDP port on the robot. A firewall that names
+  ports needs `webrtc = false` in `seydd.toml` (`AgentConfig.webrtc` in Rust;
+  not settable from C or Python), or UDP open.
+- It passes some routers QUIC cannot (port-restricted), not two symmetric ones.
+- A TURN server of the user's own can be named in `iceServers`; such a session
+  is reported as direct.
+
+`transport` (`auto`, `quic`, `webrtc`) on the session or element picks one.
+Leave it at `auto` unless comparing.
+
 ## The relay decision
 
-Taken last and only when offered: after the race has failed, if the offer
+Taken last and only when offered: after the direct attempts have failed, if the offer
 carried a relay (the robot announced `relay = true` and the server has it
 enabled) and the session allows it (`relay` option; `relay="0"` on the
 element), the engine emits `relay` with the diagnosis and attaches to the

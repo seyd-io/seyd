@@ -1,7 +1,8 @@
 # The pilot page
 
 The operator opens a web page in Chrome or Edge (desktop or Android;
-Safari, Firefox, iPhone and iPad are unsupported). `@seyd/web` is three
+Safari, Firefox, iPhone and iPad may work over WebRTC but are untested: do
+not promise them). `@seyd/web` is three
 framework-free custom elements over `@seyd/core`'s `SeydSession`; use the
 elements inside any page or framework, or the session directly under a UI of
 your own. There is no React package; the elements are the integration.
@@ -47,7 +48,8 @@ that applies live), `token` (a session token; omit only for a public-grant
 robot), `loss` and `burst` (inject chunk loss, tests), `host` (`auto` |
 `worker` | `inline`), `trace`, `paths` (race only these candidate labels;
 `none` forces the race to fail), `presentation-delay` (ms behind the capture
-timeline; `0` = decode on arrival), `relay` (`0`/`false`/`off` refuses the
+timeline; `0` = decode on arrival), `transport` (`auto` | `quic` | `webrtc`;
+see `networking.md`), `relay` (`0`/`false`/`off` refuses the
 relay). Changing any attribute other than `qos` restarts the session;
 changes in the same task coalesce. Set `robot-id` last, after the token is
 fetched. Properties: `.session`, `.canvas`. Children are positioned
@@ -86,7 +88,9 @@ meanings: green is direct, amber is relayed, red is stop.
 nothing else may draw on it), `emitFrames` (also emit `frame` events to
 render yourself; you must `close()` each `VideoFrame`), `host`, `worker`,
 `qos`, `loss`, `trace`, `paths`, `clientName`, `presentationDelayMs`,
-`retryMs` (default 15000), `relay` (default `true`), `allowMultiple`
+`retryMs` (default 15000), `transport` (`auto`, the default, tries QUIC and
+then WebRTC; `quic`; `webrtc`), `iceServers` (STUN/TURN for WebRTC),
+`relay` (default `true`), `allowMultiple`
 (default: a second `connect()` to the same robot from one document closes
 the first; set it for multi-view, each session its own worker, decoder and
 canvas).
@@ -165,7 +169,8 @@ falls through to the slower hairpin candidates. Tell operators to allow it.
 
 ## Debug query parameters of the demo page
 
-`/pilot/?robot=<id>` plus `?loss=0.05`, `?paths=none` (force the race to
-fail; exercises the relay), `?relay=0`, `?pd=<ms>`, `?trace=1`; `S` toggles
+`/pilot/?robot=<id>` plus `?loss=0.05`, `?transport=webrtc` or
+`quic` (use only that one), `?paths=none` (QUIC fails at once, so WebRTC is
+tried; with `&transport=quic` the relay), `?relay=0`, `?pd=<ms>`, `?trace=1`; `S` toggles
 the HUD. Useful against any robot on the hosted cloud while your own page is
 not ready.

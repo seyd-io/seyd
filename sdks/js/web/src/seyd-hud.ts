@@ -60,6 +60,7 @@ export class SeydHudElement extends HTMLElement {
     const path = s.transport === 'relay'
       ? `<span class="warn">RELAY via cloud</span>${why ? `  (direct failed: ${why.reason})` : ''}`
       : `p2p (${s.pathLabel ?? '—'})`;
+    if (s.webrtc !== undefined) { this.renderWebRtc(s, path, col(loss, 1, 3), loss); return; }
     this.pre.innerHTML =
       `path   ${path}   rtt ${s.rttMs === null ? '—' : s.rttMs.toFixed(1) + 'ms'}\n` +
       `qos    ${s.qos?.profile ?? '—'}${s.qosPublisher === 'unavailable' ? ' (transport only)' : ''}\n` +
@@ -72,6 +73,20 @@ export class SeydHudElement extends HTMLElement {
            `link   cwnd ${a.cwnd ?? '—'}  rtt ${a.rtt_ms ?? '—'}ms  min ${a.min_rtt_ms ?? '—'}ms  rate ${a.delivery_kbps ?? '—'} kbps\n` +
            (a.abr_bitrate_kbps !== undefined ? `abr    ${a.abr_bitrate_kbps} kbps (ceiling ${a.abr_ceiling_kbps})  fec ${a.abr_fec_delta}/${a.abr_fec_key}  reason ${a.abr_reason}  loss ${a.abr_loss_pct ?? '—'}% (pilot est ${a.abr_loss_pilot_pct ?? '—'}%)\n` : '') : '') +
       (s.injecting ? `\nINJECTING ${(s.injecting.rate * 100).toFixed(1)}% LOSS (burst ${s.injecting.burst}) — ${s.chunksDropped} dropped\n` : '');
+  }
+
+  /** The browser handles the video on WebRTC, so its counters stand in for ours (ADR 0014). */
+  private renderWebRtc(s: PilotStats, path: string, lossClass: string, loss: number): void {
+    const r = s.webrtc, a = s.agent;
+    this.pre.innerHTML =
+      `path   ${path}   rtt ${s.rttMs === null ? '—' : s.rttMs.toFixed(1) + 'ms'}\n` +
+      `qos    ${s.qos?.profile ?? '—'}\n` +
+      `video  ${s.kbps} kbps  ${s.fps} fps   browser buffer ${r?.bufferMs == null ? '—' : r.bufferMs.toFixed(0) + 'ms'}\n` +
+      `loss   <span class="${lossClass}">${loss.toFixed(1)}%</span>  (before resending)\n` +
+      `frames ${r?.framesDecoded ?? 0} decoded  ${r?.framesDropped ?? 0} dropped  ${r?.freezeCount ?? 0} freezes  ${r?.keyFramesDecoded ?? 0} keyframes\n` +
+      (a ? `agent  ${a.frames_sent ?? 0} sent  ${a.frames_dropped_backlog ?? 0} dropped\n` +
+           `link   estimate ${a.estimate_kbps ?? '—'} kbps  rate ${a.delivery_kbps ?? '—'} kbps  rtt ${typeof a.rtt_ms === 'number' ? a.rtt_ms.toFixed(1) : '—'}ms\n` +
+           (a.abr_bitrate_kbps !== undefined ? `abr    ${a.abr_bitrate_kbps} kbps (ceiling ${a.abr_ceiling_kbps})  reason ${a.abr_reason}\n` : '') : '');
   }
 }
 

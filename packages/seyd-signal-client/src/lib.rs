@@ -65,6 +65,12 @@ pub enum Event {
         role: Role,
         pilot_ip: Option<String>,
     },
+    /// A pilot's WebRTC offer for this session; answer with
+    /// [`Handle::rtc_answer`] (ADR 0014).
+    RtcOffer {
+        session_id: String,
+        sdp: String,
+    },
     /// The socket dropped; the client is reconnecting. Sessions already
     /// established over QUIC are unaffected.
     Disconnected,
@@ -119,6 +125,18 @@ impl Handle {
         let _ = self.tx.send(Outbound::SessionEnded {
             session_id: session_id.into(),
             reason: reason.into(),
+        });
+    }
+    /// Answer a WebRTC offer, or say why not.
+    pub fn rtc_answer(&self, session_id: &str, answer: Result<String, String>) {
+        let (sdp, error) = match answer {
+            Ok(sdp) => (Some(sdp), None),
+            Err(e) => (None, Some(e)),
+        };
+        let _ = self.tx.send(Outbound::RtcAnswer {
+            session_id: session_id.into(),
+            sdp,
+            error,
         });
     }
     pub fn is_connected(&self) -> bool {
@@ -276,6 +294,9 @@ async fn session(
                     }
                     Ok(Inbound::RelayOpen { session_id, url, token, role, pilot_ip }) => {
                         let _ = ev_tx.send(Event::RelayOpen { session_id, url, token, role, pilot_ip }).await;
+                    }
+                    Ok(Inbound::RtcOffer { session_id, sdp }) => {
+                        let _ = ev_tx.send(Event::RtcOffer { session_id, sdp }).await;
                     }
                     Ok(Inbound::Denied { reason }) => return Err(Error::Denied(reason)),
                     Ok(other) => tracing::debug!(?other, "ignoring signal message"),
