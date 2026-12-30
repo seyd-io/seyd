@@ -1,13 +1,15 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
 // SeydSession — the public entry point. Signaling on the main thread, the
-// media engine on a worker (or inline). Direct first: a failed race falls back
+// media engine on a worker (or inline). Direct first: over QUIC, and when that
+// race fails over WebRTC (ADR 0014). When both fail the session falls back
 // to the cloud relay when the offer carries one (ADR 0010, surfaced as a
 // `relay` event and `transport === 'relay'`), otherwise surfaces as a
 // `p2p-failed` event with the robot's NatReport and is retried every 15 s.
 import { EngineEvent } from './engine.js';
 import { Host, InlineHost, WorkerHost, workerSupported } from './host.js';
 import { MAX_IN_DATAGRAM, MESSAGE_HEADER, messageLimit, queueLimit } from './messages.js';
+import { openRtc, rtcSupported } from './rtc.js';
 import { SignalClient } from './signal.js';
 import { ChannelInfo, FailureReason, Offer, P2pFailure, PilotStats, QosInfo, SessionEvents, SessionState, TransportKind } from './types.js';
 
@@ -35,10 +37,23 @@ export interface SeydSessionOptions {
    * jitter, chiefly the once-per-GOP keyframe burst (ADR 0005). 0 restores
    * decode-on-arrival. Leave unset to take the value from the robot's QoS
    * profile (latency 50, balanced 100, quality 150); setting it overrides the
-   * profile for this session.
+   * profile for this session. On WebRTC it is how long the browser is asked to
+   * hold a frame, and unset means 0.
    */
   presentationDelayMs?: number;
   retryMs?: number;
+  /**
+   * Which direct transport to use (ADR 0014). `auto`, the default, tries QUIC
+   * and then WebRTC, which also gets through routers QUIC cannot. `quic` and
+   * `webrtc` use only that one, to compare them or to keep a network simple.
+   * WebRTC needs a robot that offers it: H.264 on its first video channel.
+   */
+  transport?: 'auto' | 'quic' | 'webrtc';
+  /**
+   * STUN and TURN servers for WebRTC. Unset uses public STUN servers. A session
+   * that a TURN server carries is reported as direct; it is your relay.
+   */
+  iceServers?: RTCIceServer[];
   /**
    * Fall back to the cloud relay when no direct path connects and the robot
    * allows it (ADR 0010). Default true. The session then reports
@@ -104,7 +119,7 @@ export class SeydSession {
       this.host = new InlineHost();
     }
     this.host.onEvent((ev) => this.onEngine(ev));
-    this.host.post({ t: 'init', options: { canvas, emitFrames: !!o.emitFrames, loss: o.loss ?? null, trace: !!o.trace, paths: o.paths ?? null, qosProfile: o.qos ?? null, clientName: o.clientName, token: o.token, presentationDelayMs: o.presentationDelayMs, relay: o.relay !== false } }, transfer);
+    this.host.post({ t: 'init', options: { canvas, emitFrames: !!o.emitFrames, loss: o.loss ?? null, trace: !!o.trace, paths: o.paths ?? null, qosProfile: o.qos ?? null, clientName: o.clientName, token: o.token, presentationDelayMs: o.presentationDelayMs, relay: o.relay !== false, transport: o.transport ?? 'auto' } }, transfer);
 
     this.signal.on('auth-ok', () => {
       // A signaling reconnect while the P2P session is racing or live must not
@@ -224,6 +239,27 @@ export class SeydSession {
   }
   private clearRetry(): void { if (this.retryTimer) clearTimeout(this.retryTimer); this.retryTimer = null; }
 
+  /** The connection lives here, on the page's thread; the engine gets a port to it. */
+  private async openWebRtc(sessionId: string): Promise<void> {
+    let off: () => void = () => {};
+    const answer = (sdp: string) => new Promise<string>((resolve, reject) => {
+      const late = setTimeout(() => reject(new Error('the robot did not answer')), 8000);
+      off = this.signal.on('rtc-answer', (a) => {
+        if (a.session_id !== sessionId) return;
+        clearTimeout(late);
+        if (a.sdp) resolve(a.sdp); else reject(new Error(`the robot refused: ${a.error ?? 'no reason given'}`));
+      });
+      if (!this.signal.rtcOffer(sessionId, sdp)) { clearTimeout(late); reject(new Error('signaling is down')); }
+    });
+    let port: MessagePort | string;
+    try {
+      if (!rtcSupported()) throw new Error('this browser has no WebRTC');
+      port = await openRtc(answer, { iceServers: this.o.iceServers, bufferMs: this.o.presentationDelayMs });
+    } catch (e) { port = String((e as Error)?.message ?? e); }
+    off();
+    this.host.post({ t: 'rtc', port }, typeof port === 'string' ? [] : [port]);
+  }
+
   private onEngine(ev: EngineEvent): void {
     if (this.engineDetached && !this.closed) { if (ev.t === 'frame') ev.frame.close(); return; }
     switch (ev.t) {
@@ -238,6 +274,7 @@ export class SeydSession {
         if (this.sessionId) this.signal.report(this.sessionId, ev.transport, { path_label: ev.pathLabel });
         this.emit('welcome', { sessionId: ev.sessionId, role: ev.role, channels: ev.channels, qos: ev.qos, pathLabel: ev.pathLabel, transport: ev.transport });
         break;
+      case 'want-rtc': void this.openWebRtc(ev.sessionId); break;
       case 'relaying':
         // Not a failure yet: the diagnosis is kept so the UI can say why the
         // session is relayed, and `p2p-failed` stays for the real thing.

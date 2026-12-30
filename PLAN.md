@@ -553,16 +553,17 @@ begins with compiling Rust.
     messages return, on a session that is otherwise up.
 
 43. **WebRTC as a second transport** (owner, 2026-12-30: a transport of our own
-    has no value in itself). ADR 0014, proposed. The comparison is done
-    (`tools/transport-compare`): ours is better at scattered loss, WebRTC on a
-    link narrower than the video, and neither at loss in bursts. Next: decide
-    which comes first, on the rule in the ADR. *Done when* the comparison is published with its method,
-    and, if WebRTC goes in, a robot behind a port-restricted router is driven
-    directly from a browser and from an iPhone.
+    has no value in itself). **ADR 0014, accepted: keep both, QUIC first.** The
+    comparison is done (`tools/transport-compare`): ours is better at scattered
+    loss, WebRTC on a link narrower than the video, and neither at loss in
+    bursts. Built on both ends, with `transport` to choose. Left: the owner's
+    drone flight over each (week of 2027-01-04, DEMO-TELLO.md), an iPhone and
+    Safari, TURN with such a session shown as relayed, and a mobile network.
+    *Done when* a robot behind a port-restricted router is driven directly from a
+    browser and from an iPhone, and the flight has settled which comes first.
 
-Start with 32 and the decision in 43: everything a new user meets first
-depends on the one, and the other decides how much more work our own video
-handling should get.
+Start with 32: everything a new user meets first depends on it. The flight in 43
+decides how much more work our own video handling should get.
 
 ## Verification
 
@@ -577,6 +578,6 @@ handling should get.
 2. ~~Repo visibility / licence~~ — **decided 2026-10-06: everything that runs on customer hardware is public under Apache-2.0, the hosted cloud is private; `docs/open-source.md`.**
 3. Regions and residency: `europe-west1` only for now; whether session metrics/NAT reports may leave the EU if a US signaling region is added later; whether to move off GCP entirely to an EU provider (the compose stack keeps that a deployment task, not a rewrite).
 4. Pricing model — a `seyd-business` decision (`business.md`, "Open pricing questions"); the engineering need is the console's `plan` field and the relay tier.
-5. **Safari and Firefox: test again.** An iPhone failed to connect on 2026-09-02, and we concluded that WebKit would never support `serverCertificateHashes`. That was wrong: WebKit implemented it in October 2025, and MDN lists Safari 26.4 and Firefox 125. The cause of the failure is unknown. Run the pilot page in current versions and write down the version and the error. Until one works, the web pilot is Chromium only; Android works in Chrome (verified 2026-09-02). Decided and still valid: do **not** build CA-signed certificates per robot (`<robot>.p2p.seyd.io`), which would turn candidate URLs into hostnames and put DNS in front of every network change. WebRTC (item 43, ADR 0014) is the other way to these browsers.
+5. **Safari and Firefox: test again.** An iPhone failed to connect on 2026-09-02, and we concluded that WebKit would never support `serverCertificateHashes`. That was wrong: WebKit implemented it in October 2025, and MDN lists Safari 26.4 and Firefox 125. The cause of the failure is unknown. Run the pilot page in current versions and write down the version and the error. Until one works, the web pilot is Chromium only; Android works in Chrome (verified 2026-09-02). Decided and still valid: do **not** build CA-signed certificates per robot (`<robot>.p2p.seyd.io`), which would turn candidate URLs into hostnames and put DNS in front of every network change. WebRTC (item 43, ADR 0014) is the other way to these browsers; it is built, and untested there.
 6. GStreamer pipeline input in `seydd` beside RTP/RTSP.
 7. First design partner and archetype — tracked in `seyd-business`.

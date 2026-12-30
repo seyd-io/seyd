@@ -17,7 +17,7 @@ import { Presenter } from './presenter.js';
 import { AssembledFrame, Reassembler } from './reassembler.js';
 import { RaceError, p2pDeadlineMs, raceCandidates } from './race.js';
 import { StatsTracker } from './stats.js';
-import { RelayTransport, Transport, WebTransportTransport } from './transport.js';
+import { RelayTransport, RtcStats, Transport, WebRtcTransport, WebTransportTransport } from './transport.js';
 import { ChannelInfo, LinkQuality, Offer, P2pFailure, PilotStats, QosInfo } from './types.js';
 import { encodeStreamMessage, MAX_IN_DATAGRAM, messageLimit, newer, Outbox, readMessages, Slot } from './messages.js';
 import { encodeMessage, HEADER_LEN, parseChunk } from './wire.js';
@@ -26,6 +26,8 @@ export type EngineEvent =
   | { t: 'state'; state: 'connecting' | 'connected' | 'p2p-failed' | 'closed'; detail?: string }
   | { t: 'welcome'; sessionId: string; role: 'driver' | 'observer'; channels: ChannelInfo[]; qos: QosInfo; pathLabel: string; transport: 'p2p' | 'relay' }
   | { t: 'relaying'; failure: P2pFailure }
+  /** Open a WebRTC session on the page's thread and answer with `rtc()`. */
+  | { t: 'want-rtc'; sessionId: string }
   | { t: 'sensor'; channelId: number; seq: number; raw: Uint8Array; sendTs: number }
   | { t: 'message-gap'; channelId: number; missed: number; reason: 'skipped' | 'not-sent' | 'too-old' }
   /** Bytes of an `every` channel's queue that were sent or given up. */
@@ -56,6 +58,8 @@ export interface EngineOptions {
    * of failing with a diagnosis.
    */
   relay?: boolean;
+  /** Which direct transport to use: see `SeydSessionOptions.transport`. */
+  transport?: 'auto' | 'quic' | 'webrtc';
   /**
    * Hold each frame until its capture timestamp is due, up to this many ms
    * behind the capture timeline (see presenter.ts). Overrides the QoS
@@ -111,6 +115,9 @@ export class Engine {
   private lastOutTs = -1;
   private outIndex = 0;
   private presenter: Presenter;
+  private rtcStats: RtcStats | null = null;
+  private rtcLoss: RtcStats[] = [];
+  private picturesShown = 0;
   private t0 = performance.now();
   private tr(line: string): void {
     if (!this.o.trace) return;
@@ -143,15 +150,25 @@ export class Engine {
     this.sink({ t: 'state', state: 'connecting', detail: `trying ${offer.candidates?.length ?? 0} path(s)` });
     let res;
     try {
+      if (this.o.transport === 'webrtc') throw new RaceError('all-candidates-timeout', offer.webrtc ? 'WebRTC' : 'the robot does not offer WebRTC');
       res = await raceCandidates(offer.candidates ?? [], offer.cert_fingerprints ?? [], { timeoutMs: p2pDeadlineMs(offer.p2p_hint) });
     } catch (e) {
       const err = e instanceof RaceError ? e : new RaceError('handshake-timeout', String((e as Error)?.message ?? e));
       const failure: P2pFailure = { reason: err.reason, natReport: offer.nat_report ?? null, candidates: offer.candidates ?? [], detail: err.message };
       if (this.closed || gen !== this.raceGen) return;
+      // Both ends probe with WebRTC, so it gets through where QUIC cannot, and
+      // it is still direct (ADR 0014).
+      if (offer.webrtc && this.o.transport !== 'quic') {
+        this.sink({ t: 'state', state: 'connecting', detail: 'WebRTC' });
+        const port = await new Promise<MessagePort | string>((r) => { this.gotRtc = r; this.sink({ t: 'want-rtc', sessionId: offer.session_id }); });
+        if (this.closed || gen !== this.raceGen) { if (typeof port !== 'string') new WebRtcTransport(port).close(); return; }
+        if (typeof port !== 'string') { await this.attach(new WebRtcTransport(port)); return; }
+        failure.detail = this.o.transport === 'webrtc' ? `WebRTC: ${port}` : `${err.message}; WebRTC: ${port}`;
+      }
       const relay = offer.relay;
       if (!relay || this.o.relay === false) {
         this.sink({ t: 'p2p-failed', failure });
-        this.sink({ t: 'state', state: 'p2p-failed', detail: err.message });
+        this.sink({ t: 'state', state: 'p2p-failed', detail: failure.detail });
         return;
       }
       // Last resort (ADR 0010): the same session through the cloud. The
@@ -163,7 +180,7 @@ export class Engine {
       try {
         rt = await RelayTransport.connect(relay.url, offer.session_id, relay.token);
       } catch (e2) {
-        const detail = `${err.message}; relay: ${String((e2 as Error)?.message ?? e2)}`;
+        const detail = `${failure.detail}; relay: ${String((e2 as Error)?.message ?? e2)}`;
         if (this.closed || gen !== this.raceGen) return;
         this.sink({ t: 'p2p-failed', failure: { ...failure, reason: 'relay-unavailable', detail } });
         this.sink({ t: 'state', state: 'p2p-failed', detail });
@@ -177,9 +194,34 @@ export class Engine {
     await this.attach(new WebTransportTransport(res.wt, res.label));
   }
 
+  private gotRtc: (port: MessagePort | string) => void = () => {};
+  /** The page's answer to `want-rtc`: the connection, or why there is none. */
+  rtc(port: MessagePort | string): void { this.gotRtc(port); }
+
   private async attach(t: Transport): Promise<void> {
     this.transport = t;
     this.pathLabel = t.label;
+    this.rtcStats = null;
+    if (t instanceof WebRtcTransport) {
+      // Received, repaired, buffered and decoded by the browser: only to be shown.
+      t.onPicture = (f) => {
+        if (this.transport !== t) { f.close(); return; }
+        this.stats.framesDecoded++;
+        this.stats.note(0, 0, 1);
+        this.picturesShown++;
+        this.paint(f);
+      };
+      t.onStats = (s) => {
+        const bytes = s.bytesReceived - (this.rtcStats?.bytesReceived ?? 0);
+        this.stats.bytesRx += bytes;
+        this.stats.note(bytes, 0, 0);
+        this.rtcLoss.push(s);
+        if (this.rtcLoss.length > 6) this.rtcLoss.shift();
+        this.rtcStats = s;
+      };
+      this.picturesShown = 0;
+      this.rtcLoss = [];
+    }
     this.lastSeq.clear();
     this.datagramLimit = 0;
     void this.datagramLoop(t);
@@ -287,6 +329,7 @@ export class Engine {
 
   private setupChannels(): void {
     const video = this.channels.find((c) => c.kind === 'video') ?? null;
+    if (this.transport instanceof WebRtcTransport) { this.videoChannel = video; this.applyQos(); return; }
     if (video && (!this.videoChannel || this.videoChannel.id !== video.id || this.videoChannel.codec !== video.codec)) {
       this.videoChannel = video;
       this.decoder?.close();
@@ -544,7 +587,7 @@ export class Engine {
 
   private snapshot(): PilotStats {
     const r = this.videoChannel ? this.reassemblerFor(this.videoChannel.id).counters : new Reassembler({ deadlineDeltaMs: 0, deadlineKeyMs: 0, onFrame: () => {}, onLoss: () => {} }).counters;
-    return this.stats.snapshot({
+    const s = this.stats.snapshot({
       reassembler: r,
       decodeErrors: this.decoder?.errors ?? 0, keyframesRequested: this.decoder?.keyframesRequested ?? 0,
       decodeQueue: this.decoder?.queueSize ?? 0, degraded: this.degraded,
@@ -552,6 +595,20 @@ export class Engine {
       rttMs: this.clock.rttUs === null ? null : this.clock.rttUs / 1000, offsetUs: this.clock.offsetUs,
       pathLabel: this.pathLabel, transport: this.transport?.kind ?? null, qos: this.qos, qosPublisher: this.qosPublisher, injecting: this.o.loss && this.o.loss.rate > 0 ? this.o.loss : null,
     });
+    return this.transport instanceof WebRtcTransport ? this.asRtc(s) : s;
+  }
+
+  /** The browser's own counters in place of ours, which see no video on WebRTC. */
+  private asRtc(s: PilotStats): PilotStats {
+    const r = this.rtcStats, first = this.rtcLoss[0];
+    const rx = r ? r.packetsReceived - first.packetsReceived : 0, lost = r ? r.packetsLost - first.packetsLost : 0;
+    const loss = rx + lost > 0 ? Math.max(0, lost / (rx + lost) * 100) : 0;
+    return {
+      ...s, webrtc: r, chunksRx: r?.packetsReceived ?? 0, chunksMissing: r?.packetsLost ?? 0,
+      framesSeen: r?.framesReceived ?? 0, framesClean: r?.framesDecoded ?? 0, framesIncomplete: r?.framesDropped ?? 0,
+      keyframesClean: r?.keyFramesDecoded ?? 0, framesShown: this.picturesShown,
+      presentationDelayMs: r?.bufferMs ?? 0, lossEstPct: loss, lossTruePct: loss, lossTrue: loss,
+    };
   }
 
   private emitStats(): void {
@@ -565,6 +622,11 @@ export class Engine {
 
   private sendPilotStats(): void {
     const s = this.snapshot();
+    if (this.transport instanceof WebRtcTransport) {
+      // The robot has its own measure of this link; these are for its log.
+      this.control?.send({ type: 'pilot-stats', kbps: s.kbps, fps: s.fps, webrtc: this.rtcStats });
+      return;
+    }
     // Both counters as of one instant (see StatsTracker.lastLossPair): the
     // agent differences them to measure loss, and a pairing taken at two
     // different moments turns ordinary rate variation into phantom loss.

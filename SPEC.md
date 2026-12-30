@@ -313,8 +313,8 @@ What Seyd does differently today:
 The last two do not depend on the transport. The first two were measured
 against WebRTC in simulation (ADR 0014): ours freezes much less when single
 packets are lost, neither is clearly better when they are lost in bursts, and
-WebRTC is better on a link narrower than the video. The ADR proposes WebRTC as a
-second transport.
+WebRTC is better on a link narrower than the video. So Seyd has both: QUIC is tried
+first, WebRTC when QUIC does not connect, and a pilot page can ask for either.
 
 ### Transport: Rust core on quinn, WebTransport to the browser
 
@@ -403,9 +403,9 @@ Two follow-up ideas were examined on 2026-09-03 and neither displaces that:
   `seyd-fec`, `seyd-qos` and the presentation pacing; the cost is an
   ICE/DTLS/SCTP stack in the robot (`str0m`/`webrtc-rs`), a second offer path
   in signaling, and re-measured MTU and pacing. That is a second transport of
-  roughly `seyd-transport`'s weight. ADR 0014 proposes it, with a video track
-  rather than data channels for the video. It would also bring Firefox, and ICE would likely beat our own
-  candidate race at NAT traversal.
+  roughly `seyd-transport`'s weight. ADR 0014 built it (2026-12-30), with a video track
+  rather than data channels for the video, so our repair and pacing are not used there.
+  Firefox and Safari are not tested yet.
 
 ### Reachability: make the agent reachable as a server
 
@@ -476,8 +476,8 @@ surfaced at enrolment and on the fleet page, so a customer learns "p2p: none —
 enable UPnP or forward UDP 4433" before the first pilot ever clicks connect.
 The field diagnosis above was performed by hand exactly this way.
 
-**The alternative:** WebRTC would deliver real ICE and TURN. ADR 0014 proposes it
-as a second transport. The native `seyd/2` path is another way out for pilots
+**The alternative:** WebRTC, the second transport (ADR 0014), does ICE from both
+ends and can use TURN. The native `seyd/2` path is another way out for pilots
 that are not browsers (direction-agnostic QUIC).
 
 #### SRT: Not a primary candidate
@@ -618,7 +618,7 @@ Still open:
 2. **Multi-path / link bonding** — MPQUIC maturity in the Rust stacks; a later-phase differentiator (Voysys and Adamo both lead with bonding).
 3. **Session recording** — synchronized video + sensor + command capture for training data and post-incident review; design the data model early.
 4. **Auth provider** — the OIDC abstraction is decided; the provider (self-hosted Zitadel/Keycloak vs managed EU-hosted) is not. Must be settled before the first external customer signs up.
-5. **iOS in a browser** — open again (2026-12-30): Safari 26.4 is listed as supporting `serverCertificateHashes`, so test the pilot page there first. WebRTC (ADR 0014) would also bring it. CA-signed certificates stay unattractive: they need robots that are publicly reachable at a stable address.
+5. **iOS in a browser** — open again (2026-12-30): Safari 26.4 is listed as supporting `serverCertificateHashes`, so test the pilot page there first. WebRTC (ADR 0014) is built and may already work there. CA-signed certificates stay unattractive: they need robots that are publicly reachable at a stable address.
 6. **Fast relay design** — the WebSocket relay of ADR 0010 exists and is the last resort; a QUIC-forwarding relay with a public address (a browser WebTransport client cannot use TURN proper) is what would make relayed sessions fast; geographic placement; pricing (see 1).
 
 ---

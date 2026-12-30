@@ -15,7 +15,7 @@ Line by line, from `sdks/js/web/src/seyd-hud.ts` and the `PilotStats` fields it 
 
 | Line | Fields | Meaning |
 |---|---|---|
-| `path` | `transport`, `pathLabel`, `rttMs` | `p2p (label)` names the candidate that won the race: `host`, `host6`, `portmap` or `srflx`. A relayed session prints `RELAY via cloud` in amber, with the reason the direct race failed next to it. `rtt` is the control-stream ping round trip. |
+| `path` | `transport`, `pathLabel`, `rttMs` | `p2p (label)` names the candidate that won the race: `host`, `host6`, `portmap` or `srflx`, or `webrtc`. A relayed session prints `RELAY via cloud` in amber, with the reason the direct race failed next to it. `rtt` is the control-stream ping round trip. |
 | `qos` | `qos.profile`, `qosPublisher` | The profile in force. `(transport only)` means the robot's publisher could not take the profile's video targets, so only Seyd's own transport policy applies. |
 | `video` | `kbps`, `kbpsPayload`, `fps`, `g2gP50Ms`, `g2gP95Ms` | Bytes received over the last second including parity; frames per second; the parity share as `fec %`; and the headline latency, whose span is the next section. |
 | `loss` | `lossTruePct`, `lossEstPct`, `spreadP50Ms`, `spreadP95Ms` | True loss against the agent's own send count, and the pilot's own estimate, which is biased low. `spread` is the time from a frame's first chunk to its last. Green below 1 %, amber from 1 %, red from 3 %. |
@@ -27,6 +27,19 @@ Line by line, from `sdks/js/web/src/seyd-hud.ts` and the `PilotStats` fields it 
 | `INJECTING` | `injecting`, `chunksDropped` | Only when loss is being injected at the pilot. |
 
 `PilotStats` also carries the presenter's counters, which the HUD does not print: `framesShown`, `framesSkippedLate`, `renderQueue`, `renderReanchors`, `renderJitterMs` (the judder left after pacing) and `presentationDelayMs` (the delay in force; `0` means decode on arrival). The full list is in the [reference](/docs/reference/js/seyd/core/interfaces/pilotstats/).
+
+### In a WebRTC session
+
+The browser receives and decodes the video there, so the HUD shows the browser's own counters (`PilotStats.webrtc`) and leaves out the lines about our repair and reassembly:
+
+| Line | Meaning |
+|---|---|
+| `video` | Bytes and frames per second, and `browser buffer`: how long a frame waits in the browser before it is decoded. |
+| `loss` | Packets that did not arrive the first time. Many of them arrive after resending. |
+| `frames` | Frames decoded and dropped, freezes as the browser counts them, and keyframes. |
+| `link` | `estimate`: what the robot thinks the link can carry. The video is asked to stay at 90 % of it. |
+
+There is no `g2g`: an ordinary video track does not carry our timestamps. To compare the delay of the two transports, film the scene and the screen together.
 
 ## What "g2g" measures
 
@@ -98,8 +111,9 @@ The public pilot page at `/pilot/` reads these from the URL and sets the matchin
 | `?signal=<ws url>` | The signal server; default is the page's own host. |
 | `?token=<jwt>` | A session token from the console's "open pilot" or your backend. Without it the page asks the server for one, which works only for a public robot. |
 | `?qos=latency`, `balanced`, `quality` | The profile; remembered in `localStorage`. |
-| `?loss=0.05&burst=3` | Inject 5 % chunk loss at the pilot in bursts of 3, to watch FEC, recovery and the HUD's loss lines. |
-| `?paths=none` | Race no candidates, so the direct path fails at once and the relay is exercised. `?paths=srflx` races only that label. |
+| `?loss=0.05&burst=3` | Inject 5 % chunk loss at the pilot in bursts of 3, to watch FEC, recovery and the HUD's loss lines. No effect on the video of a WebRTC session. |
+| `?paths=none` | Race no candidates, so QUIC fails at once and WebRTC is tried. With `&transport=quic` the relay is exercised. `?paths=srflx` races only that label. |
+| `?transport=webrtc`, `quic` | Use only that direct transport, to compare them on the same robot. |
 | `?relay=0` | Refuse the relay, so a failed race shows the diagnosis instead; for diagnosing the direct path. |
 | `?pd=0` | Presentation delay in ms; `0` is decode on arrival, for an A/B against the paced default. |
 | `?trace=1` | Collect the per-frame trace that `latency-ab.py` reads. |

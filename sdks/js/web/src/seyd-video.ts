@@ -9,10 +9,12 @@ import { SeydSession, SeydSessionOptions, SessionState } from '@seyd/core';
  * direct path connects and the robot allows it, the session is carried by the
  * cloud relay (ADR 0010): the status line says so and an amber RELAY badge
  * stays up for as long as it lasts. `relay="0"` disables the fallback.
+ * `transport="webrtc"` or `"quic"` uses only that one; unset tries QUIC, then
+ * WebRTC (ADR 0014).
  * Properties: `.session` (SeydSession), `.canvas`.
  */
 export class SeydVideoElement extends HTMLElement {
-  static observedAttributes = ['robot-id', 'signal-url', 'qos', 'token', 'loss', 'burst', 'host', 'trace', 'paths', 'presentation-delay', 'relay'];
+  static observedAttributes = ['robot-id', 'signal-url', 'qos', 'token', 'loss', 'burst', 'host', 'trace', 'paths', 'presentation-delay', 'relay', 'transport'];
   session: SeydSession | null = null;
   readonly canvas: HTMLCanvasElement;
   private statusEl: HTMLDivElement;
@@ -80,7 +82,7 @@ export class SeydVideoElement extends HTMLElement {
     queueMicrotask(() => {
       this.startScheduled = false;
       if (!this.connected) return;
-      const key = ['signal-url', 'robot-id', 'token', 'loss', 'burst', 'host', 'trace', 'paths', 'presentation-delay', 'relay'].map((a) => this.getAttribute(a)).join('|');
+      const key = ['signal-url', 'robot-id', 'token', 'loss', 'burst', 'host', 'trace', 'paths', 'presentation-delay', 'relay', 'transport'].map((a) => this.getAttribute(a)).join('|');
       if (this.session && key === this.liveKey) return;
       this.stop();
       this.liveKey = key;
@@ -108,6 +110,8 @@ export class SeydVideoElement extends HTMLElement {
       clientName: '@seyd/web', trace: this.hasAttribute('trace'), paths: this.getAttribute('paths')?.split(',').filter(Boolean) ?? null,
       relay: !['0', 'false', 'off'].includes((this.getAttribute('relay') ?? '').toLowerCase()),
     };
+    const transport = this.getAttribute('transport');
+    if (transport === 'webrtc' || transport === 'quic') opts.transport = transport;
     const pd = this.getAttribute('presentation-delay');
     if (pd !== null && pd !== '' && Number.isFinite(Number(pd))) opts.presentationDelayMs = Math.max(0, Number(pd));
     const s = new SeydSession(opts);
@@ -129,8 +133,8 @@ export class SeydVideoElement extends HTMLElement {
     switch (state) {
       case 'signaling': return 'Connecting to signaling…';
       case 'waiting-robot': return detail === 'retrying' ? 'Retrying direct connection…' : 'Waiting for robot…';
-      case 'connecting': return detail === 'relay' ? 'No direct connection — relaying via Seyd cloud…' : `Connecting directly… (${detail ?? ''})`;
-      case 'connected': return relayed ? 'Connected via cloud relay (no direct path)' : 'Connected';
+      case 'connecting': return detail === 'relay' ? 'No direct connection — relaying via Seyd cloud…' : detail === 'WebRTC' ? 'Connecting directly over WebRTC…' : `Connecting directly… (${detail ?? ''})`;
+      case 'connected': return relayed ? 'Connected via cloud relay (no direct path)' : this.session?.pathLabel === 'webrtc' ? 'Connected (WebRTC)' : 'Connected';
       case 'p2p-failed': return detail?.includes('relay') ? 'No direct connection, and the relay failed' : 'No direct connection';
       case 'closed': return 'Closed';
       default: return 'Idle';

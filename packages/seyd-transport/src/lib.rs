@@ -11,7 +11,9 @@
 //!
 //! A [`Session`] is normally a WebTransport session over QUIC. When no direct
 //! path connected, the same type can be backed by the cloud relay (`relay`,
-//! ADR 0010): the engine is unchanged, and `Session::kind` says which it is.
+//! ADR 0010): the engine is unchanged, and `Session::kind` says which it is. A
+//! third kind is WebRTC (`rtc`, ADR 0014), which takes video as whole pictures
+//! ([`Session::send_video`]) instead of chunks.
 //!
 //! Datagram admission is the caller's job through [`Session::send_buffer_space`]
 //! and [`Session::send_datagram`]. quinn discards *older* queued datagrams when
@@ -23,6 +25,7 @@ pub mod cert;
 mod endpoint;
 mod prober;
 pub mod relay;
+pub mod rtc;
 pub mod session;
 mod stream;
 mod webtransport;

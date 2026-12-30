@@ -76,6 +76,7 @@ async fn authenticates_announces_and_receives_pilot_connecting() {
             p2p_hint: "likely".into(),
             max_sessions: 1,
             relay: true,
+            webrtc: true,
         })
         .await;
 

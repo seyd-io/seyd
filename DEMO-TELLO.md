@@ -272,6 +272,35 @@ The robot `seyd-tello` is enrolled in org "Seyd" with a public observe+drive
 grant (2026-09-22); its key is `examples/tello-robot/.robot.key`. First
 start on a new key: `ENROL_TOKEN=seyd_enr_… ./demo-tello.sh`.
 
+### Comparing the two transports in flight
+
+The same robot serves both, so only the pilot page's address changes (ADR 0014):
+
+- ours: `…/pilot/?robot=seyd-tello&transport=quic`
+- WebRTC: `…/pilot/?robot=seyd-tello&transport=webrtc`
+
+Close one before opening the other: the first pilot has the controls. Press `S`
+and check that `path` says `webrtc` or a candidate such as `host` or `srflx`.
+
+1. Take the pilot off the drone's network, for example a phone hotspot. On one
+   network both are fast and nothing shows.
+2. Fly the same short route on each, in the order A, B, B, A, so that a changing
+   link or battery does not favour one. Better still, let someone else pick the
+   order and not tell you.
+3. For each flight write down: did it stutter, did it smear or freeze, did the
+   drone answer when you expected it to?
+4. Ours holds each picture for even motion, 100 ms with the page's default
+   `balanced` profile, and WebRTC does not. If ours feels slower, fly it once more with `&pd=0` before
+   deciding.
+5. Pick the same profile on both pages. The page remembers the last one.
+
+The simulated drone cannot make a keyframe on request. With `--fake`, set
+`FAKE_ARGS="--gop 30"`, or a new pilot waits up to 10 s for the first picture on
+either transport.
+
+Both must also pass the safety checks above: with a stick held, close the page
+and see the drone stop.
+
 Verification without hardware, all on one machine (what was run on 2026-09-22):
 
 ```

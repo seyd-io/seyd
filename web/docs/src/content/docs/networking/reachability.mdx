@@ -1,12 +1,12 @@
 ---
 title: "Reachability"
-description: "How a robot finds its candidates, how the cloud measures them before anyone connects, how the browser races them, when the relay is taken, and what every failure class means."
+description: "How a robot finds its candidates, how the cloud measures them before anyone connects, how the browser races them, when WebRTC and the relay are taken, and what every failure class means."
 ---
 
 import Figure from '@components/Figure.astro';
 import Race from '@components/figures/Race.astro';
 
-The pilot is a browser, which makes it a QUIC client and nothing else. It only ever opens outbound connections, so the pilot's network needs no configuration beyond letting UDP out. Everything about reachability is therefore one question: **can an unsolicited inbound UDP packet reach the robot's QUIC port** (4433 by default)? This page follows that question from the robot's own discovery, through the cloud's measurement, to the browser's race and the relay decision, and ends with what to change on a network that says no.
+Over QUIC, which is tried first, the pilot's browser is a client and nothing else. It only ever opens outbound connections, so the pilot's network needs no configuration beyond letting UDP out. For QUIC, everything about reachability is therefore one question: **can an unsolicited inbound UDP packet reach the robot's QUIC port** (4433 by default)? This page follows that question from the robot's own discovery, through the cloud's measurement, to the browser's race, the WebRTC attempt and the relay decision, and ends with what to change on a network that says no.
 
 ## What the robot announces
 
@@ -53,9 +53,17 @@ A race ends with one `FailureReason`: `no-candidates` (nothing to dial), `all-ca
 
 One browser rule to know: a page on a public origin is refused a direct connection to a private address unless the user allows it in the site's permissions (Chrome's local network access). A pilot on the robot's own LAN then falls through `host` to the hairpin over `srflx` or `portmap`, and the demo page says so.
 
+## WebRTC, when QUIC does not connect
+
+If the race fails and the robot offers WebRTC, the engine tries that next ([ADR 0014](/docs/reference/adr/0014-webrtc-as-a-second-transport/)). It is still a direct session, with the same channels, roles and messages; the path is then called `webrtc`. Both ends send packets toward each other from the start, which gets through some routers that refuse an unsolicited packet, port-restricted ones among them. Two symmetric routers still stop it. It is also the only way in for a browser without the WebTransport features QUIC needs.
+
+The robot needs no setup: `webrtc` is on by default, and it is offered when the first video channel is H.264. Each such session uses a UDP port of its own, picked at random, so a forwarded port 4433 does not help it. Set `webrtc = false` on a robot whose firewall names its ports.
+
+To use one transport only, set `transport` to `quic` or `webrtc` on the [session](/docs/pilot/session-api/) or the [element](/docs/pilot/web-components/). `iceServers` replaces the public STUN servers the browser asks, and may name a TURN server of yours. A session through that TURN server is reported as direct today; Seyd does not tell the two apart yet.
+
 ## The relay decision
 
-The relay is taken last, and only when offered ([ADR 0010](/docs/reference/adr/0010-cloud-relay-last-resort/)). After the race has failed, the engine checks whether the offer carried a relay, which the cloud includes only when the robot announced `relay: true` and the server has the relay enabled, and whether the session allows it (`relay` option, `relay="0"` on the element). If both, it emits `relay` with the diagnosis and attaches to the WebSocket relay on the signal server; if the attach fails the session ends in `p2p-failed` with `relay-unavailable`. There is no relay-first mode and no retry through the relay: the race runs first, every time, and a relayed session stays relayed until it ends.
+The relay is taken last, and only when offered ([ADR 0010](/docs/reference/adr/0010-cloud-relay-last-resort/)). After the direct attempts have failed, the engine checks whether the offer carried a relay, which the cloud includes only when the robot announced `relay: true` and the server has the relay enabled, and whether the session allows it (`relay` option, `relay="0"` on the element). If both, it emits `relay` with the diagnosis and attaches to the WebSocket relay on the signal server; if the attach fails the session ends in `p2p-failed` with `relay-unavailable`. There is no relay-first mode and no retry through the relay: the direct attempts run first, every time, and a relayed session stays relayed until it ends.
 
 A relayed session is always shown as one: `transport: 'relay'` on `welcome` and `stats`, an amber RELAY badge on `<seyd-video>`, an amber path line in the HUD with the direct-path reason beside it, and the guidance box kept up under a "Relayed through the Seyd cloud" heading. The relay is metered and adds latency; it is the symptom of a network problem, and the fix is on this page.
 

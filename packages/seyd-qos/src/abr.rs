@@ -68,6 +68,9 @@ pub struct Sample {
     pub keyframe_just_sent: bool,
     /// What message streams used over the last second (ADR 0013).
     pub message_kbps: u32,
+    /// What the path is estimated to carry, from a transport that measures it
+    /// (WebRTC, ADR 0014). `None` when no session has such an estimate.
+    pub estimate_kbps: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +80,7 @@ pub struct Decision {
     pub fec_key_pct: u32,
     pub suggested_fps: u32,
     /// Why this decision was taken: `loss`, `latency`, `backlog`, `residual`,
-    /// `recover`, `fec-down`, `messages`, `steady`.
+    /// `recover`, `fec-down`, `messages`, `estimate`, `steady`.
     pub reason: &'static str,
     /// The bitrate moved (the publisher should be told).
     pub bitrate_changed: bool,
@@ -91,6 +94,8 @@ const CLEAN_SECONDS_TO_RAISE: u32 = 5;
 const CLEAN_SECONDS_TO_LOWER_FEC: u32 = 10;
 const LATENCY_SECONDS_TO_CUT: u32 = 2;
 const FLOOR_FRACTION: f64 = 0.25;
+/// How much of an estimated link the video is asked to use.
+const ESTIMATE_SHARE: f64 = 0.9;
 
 /// The profile's ceiling, lowered to the publisher's own maximum when the
 /// host declared one (0 = none).
@@ -337,9 +342,18 @@ impl AbrController {
             self.message_window.pop_front();
         }
         let messages = self.message_window.iter().max().copied().unwrap_or(0);
-        let bitrate = (self.link() - messages as f64)
-            .max(self.floor_kbps())
-            .round() as u32;
+        let mut link = self.link();
+        let mut falling = false;
+        if let Some(estimate) = s.estimate_kbps {
+            // Below the estimate, so that what is already queued can drain.
+            let carries = estimate as f64 * ESTIMATE_SHARE;
+            if carries < link {
+                link = carries;
+                falling = carries < self.last_emitted_kbps as f64 * 0.9;
+                self.pending_reason.get_or_insert("estimate");
+            }
+        }
+        let bitrate = (link - messages as f64).max(self.floor_kbps()).round() as u32;
         let suggested_fps = if self.congested_at_floor_seconds >= 5 {
             15
         } else {
@@ -349,9 +363,11 @@ impl AbrController {
         // ── emission hysteresis ────────────────────────────────────────────
         let delta_pct = (bitrate as f64 - self.last_emitted_kbps as f64).abs()
             / self.last_emitted_kbps.max(1) as f64;
-        let emit_ok = self
-            .last_emit_tick
-            .map_or(true, |t| self.tick - t >= EMIT_INTERVAL_S);
+        // An estimate that falls is a measurement, not a guess: act at once.
+        let emit_ok = falling
+            || self
+                .last_emit_tick
+                .map_or(true, |t| self.tick - t >= EMIT_INTERVAL_S);
         // ≥10 % moves, plus the exact ceiling/floor and any budget move caused
         // by a FEC change (that one is small by construction, ~8 %, but it is
         // what keeps the on-wire total inside the profile).
@@ -437,6 +453,24 @@ mod tests {
                 .max_bitrate_kbps,
             6000
         );
+    }
+
+    #[test]
+    fn an_estimate_is_followed_down_at_once_and_up_again() {
+        let mut c = AbrController::new(&BALANCED);
+        let at = |kbps| Sample {
+            estimate_kbps: Some(kbps),
+            ..clean()
+        };
+        assert!(run(&mut c, [at(9000), at(9000)]).is_empty());
+        let d = c.step(&at(1600)).expect("a fall is not kept waiting");
+        assert_eq!((d.max_bitrate_kbps, d.reason), (1440, "estimate"));
+        let d = c.step(&at(1200)).expect("nor is the next one");
+        assert_eq!(d.max_bitrate_kbps, 1080);
+        // Never below what the profile calls usable, and back when it can.
+        assert_eq!(c.step(&at(100)).unwrap().max_bitrate_kbps, 750);
+        let out = run(&mut c, std::iter::repeat(at(9000)).take(10));
+        assert_eq!(out.last().unwrap().max_bitrate_kbps, 3000);
     }
 
     #[test]

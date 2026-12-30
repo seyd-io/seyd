@@ -1,7 +1,9 @@
 # ADR 0014 — WebRTC as a second direct transport
 
-**Status:** proposed 2026-12-30. Step 1, the comparison, is done; its results are
-at the end. Nothing else is built.
+**Status:** accepted 2026-12-30. The owner keeps both transports: QUIC first,
+WebRTC where QUIC does not connect, and either one on request. Steps 1 to 4 are
+built. A flight with a real drone over each, in the week of 2027-01-04, decides
+whether the order stays.
 
 ## Context
 
@@ -27,17 +29,18 @@ And WebRTC has two things we lack:
 The owner's position (2026-12-30): a transport of our own has no value in
 itself. If WebRTC compares well, use it. What we make must be open source.
 
-## Decision (proposed)
+## Decision
 
 1. **WebRTC becomes a second direct transport, in the robot and in the browser
-   SDK.** QUIC stays. Which one is tried first is decided by step 1.
+   SDK.** QUIC stays and is tried first. The setting `transport` picks one.
 2. **Video travels as a normal WebRTC video track**, with the browser's own
    loss handling, buffer and decoder. The publisher's H.264 is packetised and
    never re-encoded. Repair data, reassembly and pacing of our own are not used
    on this path.
-3. **Control and messages travel on data channels.** The control stream and
-   each `every` message use a reliable channel, and small `latest` messages an
-   unordered one without resending, with the framing of ADR 0013.
+3. **Control and messages travel on three data channels**, which the browser
+   opens: `datagrams` (unordered, never resent), `control` and `streams` (both
+   reliable). They carry what the relay carries (ADR 0010, ADR 0013), so both
+   ends use the relay's code for them.
 4. **What sits above the transport is shared**: channels, roles, sessions,
    message rules, status, and the host APIs in C, Python, Rust and TOML. An
    integrator's code does not change with the transport.
@@ -49,14 +52,17 @@ itself. If WebRTC compares well, use it. What we make must be open source.
    input to `seyd-qos`, whose targets still reach the publisher as
    `video-config`.
 7. **The library is `str0m`** (MIT or Apache-2.0, 0.26 in November 2026). It does
-   no I/O, so it can use the UDP socket the agent already binds and probes from.
+   no I/O. Each session gets UDP sockets of its own, one per local address: the
+   QUIC endpoint owns the agent's socket, and sharing it would mean sorting every
+   packet in front of `quinn`.
    It implements ICE, encryption, H.264 packetisation, resending, bandwidth
    estimation and data channels. Its authors say its peer-to-peer use is less
    tested than its server use, which step 1 has to check.
 8. **TURN is optional and standard.** Only the browser needs it: a robot can
    reach the relay's public address by itself. An open-source server such as
    coturn serves it, so self-hosting stays possible. A session through it is
-   shown as relayed, as in ADR 0010.
+   shown as relayed, as in ADR 0010. *Not built:* a page can name a TURN server
+   today, but the session is then reported as direct.
 
 ### Why not only data channels
 
@@ -91,18 +97,51 @@ video handling is clearly better and only the reach is missing.
    are measured the same way. Loss of 0, 1 and 5 %, single and in bursts, at
    round trips of 20, 80 and 150 ms, and a link that narrows. Reported: delay at
    the median and the 95th percentile, time frozen, frames shown.
-2. **Decide with the owner**, on this rule set in advance:
+2. **Decide with the owner.** *Done: in between, keep both.* The rule was set in
+   advance:
    - WebRTC within 20 ms and frozen no longer: make it the default. Our own
      video handling gets no more work.
    - Ours halves the frozen time at equal delay on lossy links: keep it first,
      and WebRTC for the networks and browsers it cannot reach.
    - In between: WebRTC first where only it connects, QUIC elsewhere.
-3. The robot side: offer and answer, ICE on the shared socket, the video track,
-   data channels, admission.
-4. The browser side, and `transport` as a setting on both ends.
+3. The robot side: offer and answer, ICE, the video track, data channels,
+   admission. *Done.*
+4. The browser side, and `transport` as a setting there; the robot has `webrtc`,
+   on by default. *Done.*
 5. TURN, and the measurements on real mobile networks.
 
 Each step brings the documentation and the integration skill for what it exposes.
+
+## As built
+
+- **Only the first video channel**, and only as H.264. A robot whose first video
+  channel is something else does not offer WebRTC. Pilots that need several
+  cameras at once use QUIC.
+- **The robot asks for 90 % of the estimated bandwidth**, and follows a falling
+  estimate at once instead of at the next step of the rate control.
+- **The bandwidth estimate starts with the first picture.** Nothing is sent while
+  the pilot's token is checked, and the estimator took that silence for a slow
+  link: video ran at half its rate for the first 15 s.
+- **Pictures that wait in the sender are counted as backlog**, so whole pictures
+  are dropped before they are sent, as on QUIC. The limit is half a second at the
+  estimated rate rather than two pictures: WebRTC spreads a picture out on
+  purpose, and the QUIC limit froze the start of a session for 1.5 to 2 s.
+- **A silent pilot is let go after 10 s**, as on QUIC. ICE alone took 30 s.
+- **`aws-lc-sys`, a C library, comes with it.** `str0m`'s pure-Rust crypto option
+  still pulls it in for certificates. It needs a C compiler to build, as `ring`
+  already did.
+- **It performs as the test sender did.** Twelve seconds per run, two runs, no
+  hold: at 80 ms it froze 0 s without loss, 1.3 and 1.5 s at 5 % scattered, 0.9
+  and 0.8 s in bursts; at 2 Mbps 0.1 and 0 s.
+- **The connection lives on the page's main thread**, because browsers offer
+  `RTCPeerConnection` nowhere else. The engine stays in its worker and gets a
+  `MessagePort` to it. Pictures come from `MediaStreamTrackProcessor` where it
+  exists and otherwise from a hidden `<video>`, and are drawn on the same canvas.
+- **No latency number of ours ("g2g").** It needs our frame header, which an
+  ordinary track does not carry. The page shows the browser's buffer time and
+  the round trip instead.
+- **No holding by default.** `presentationDelayMs` becomes the browser's
+  `jitterBufferTarget`, and unset means 0. The profile's hold does not apply.
 
 ## What step 1 showed (2026-12-30)
 

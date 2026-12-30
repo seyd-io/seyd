@@ -57,6 +57,12 @@ pub struct Agent {
     /// sessions altogether.
     #[serde(default = "yes")]
     pub relay: bool,
+    /// Answer pilots that ask for the session over WebRTC (ADR 0014): those
+    /// whose browser or network cannot use QUIC, and those set to prefer it.
+    /// Needs H.264 on the first video channel. Each such session takes a UDP
+    /// port of its own; set false on a robot whose firewall names its ports.
+    #[serde(default = "yes")]
+    pub webrtc: bool,
     /// Admit pilots that present no session token (ADR 0012). Only for a local
     /// development cloud, which accepts pilots without one: anyone it lets
     /// through may then watch or drive this robot.
