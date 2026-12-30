@@ -21,6 +21,7 @@ bytes = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
+thiserror = { workspace = true }
 # Verifying pilot session tokens (ADR 0012): one GET for the cloud's public
 # key, one ES256 check. ring is already linked in through rustls.
 base64 = "0.22"

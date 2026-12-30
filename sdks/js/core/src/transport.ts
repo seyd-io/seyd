@@ -21,6 +21,12 @@ export interface Transport {
   sendDatagram(u8: Uint8Array): void;
   /** The control stream. Opened once; the pilot speaks first on it. */
   openControl(): Promise<ControlPipe>;
+  /** The largest datagram that can be sent now; it can change as the path is measured. */
+  readonly maxDatagramSize: number;
+  /** One-way streams the robot opens (ADR 0013). */
+  readonly streams: ReadableStream<ReadableStream<Uint8Array>>;
+  /** Open a one-way stream to the robot. A write waits while the link is busy. */
+  openStream(): Promise<WritableStream<Uint8Array>>;
   /** Resolves with a reason once the transport is gone, however it went. */
   readonly closed: Promise<string>;
   close(): void;
@@ -42,6 +48,11 @@ export class WebTransportTransport implements Transport {
     const s = await this.wt.createBidirectionalStream();
     return { readable: s.readable, writable: s.writable };
   }
+  get maxDatagramSize(): number { return this.wt.datagrams.maxDatagramSize; }
+  get streams(): ReadableStream<ReadableStream<Uint8Array>> {
+    return this.wt.incomingUnidirectionalStreams as ReadableStream<ReadableStream<Uint8Array>>;
+  }
+  openStream(): Promise<WritableStream<Uint8Array>> { return this.wt.createUnidirectionalStream(); }
   close(): void {
     try { this.dgWriter.releaseLock(); } catch { /* ignore */ }
     try { this.wt.close(); } catch { /* ignore */ }
@@ -51,6 +62,16 @@ export class WebTransportTransport implements Transport {
 /** First byte of a relay frame; mirrors packages/seyd-transport/src/relay.rs. */
 export const RELAY_KIND_DATAGRAM = 1;
 export const RELAY_KIND_CONTROL = 2;
+export const RELAY_KIND_STREAM = 3;
+
+const STREAM_FIN = 1;
+const STREAM_RESET = 2;
+/** Stream bytes per relay frame, so that a joystick command goes between them. */
+const RELAY_PIECE = 16 * 1024;
+/** A stream waits while the socket holds more than this. */
+const RELAY_STREAM_BUFFERED = 32 * 1024;
+/** The chunk header has 16 bits for a payload's length. */
+const RELAY_MAX_DATAGRAM = 0xffff;
 
 /** Outbound bytes a relay socket may hold before commands are dropped rather than queued. */
 const RELAY_MAX_BUFFERED = 512 * 1024;
@@ -68,10 +89,16 @@ export class RelayError extends Error {
 export class RelayTransport implements Transport {
   readonly kind = 'relay' as const;
   readonly label = 'relay';
+  readonly maxDatagramSize = RELAY_MAX_DATAGRAM;
+  readonly streams: ReadableStream<ReadableStream<Uint8Array>>;
   readonly datagrams: ReadableStream<Uint8Array>;
   readonly closed: Promise<string>;
   private dgCtl!: ReadableStreamDefaultController<Uint8Array>;
   private ctlCtl: ReadableStreamDefaultController<Uint8Array> | null = null;
+  private streamsCtl!: ReadableStreamDefaultController<ReadableStream<Uint8Array>>;
+  private inbound = new Map<number, ReadableStreamDefaultController<Uint8Array>>();
+  private lastInbound = 0;
+  private lastOutbound = 0;
   private ctlReadable: ReadableStream<Uint8Array>;
   private resolveClosed!: (reason: string) => void;
   private done = false;
@@ -79,6 +106,7 @@ export class RelayTransport implements Transport {
   private constructor(private ws: WebSocket) {
     this.datagrams = new ReadableStream<Uint8Array>({ start: (c) => { this.dgCtl = c; } });
     this.ctlReadable = new ReadableStream<Uint8Array>({ start: (c) => { this.ctlCtl = c; } });
+    this.streams = new ReadableStream<ReadableStream<Uint8Array>>({ start: (c) => { this.streamsCtl = c; } });
     this.closed = new Promise<string>((r) => { this.resolveClosed = r; });
     ws.onmessage = (ev) => this.onMessage(ev);
     ws.onclose = (ev) => this.finish(`relay socket closed (${ev.code}${ev.reason ? ' ' + ev.reason : ''})`);
@@ -128,7 +156,52 @@ export class RelayTransport implements Transport {
     try {
       if (u8[0] === RELAY_KIND_DATAGRAM) this.dgCtl.enqueue(payload);
       else if (u8[0] === RELAY_KIND_CONTROL) this.ctlCtl?.enqueue(payload);
+      else if (u8[0] === RELAY_KIND_STREAM && payload.length >= 5) this.onStreamPiece(payload);
     } catch { /* stream closed */ }
+  }
+
+  /** `[stream u32 BE, flags u8, bytes]`: a piece of a stream the robot numbered. */
+  private onStreamPiece(p: Uint8Array): void {
+    const id = new DataView(p.buffer, p.byteOffset).getUint32(0);
+    let ctl = this.inbound.get(id);
+    if (!ctl) {
+      if (id <= this.lastInbound) return; // one we already gave up on
+      this.lastInbound = id;
+      this.streamsCtl.enqueue(new ReadableStream<Uint8Array>({
+        start: (c) => { ctl = c; },
+        cancel: () => { this.inbound.delete(id); },
+      }));
+      this.inbound.set(id, ctl!);
+    }
+    if (p[4] & STREAM_RESET) { this.inbound.delete(id); ctl!.error(new Error('stream reset')); return; }
+    if (p.length > 5) ctl!.enqueue(p.subarray(5));
+    if (p[4] & STREAM_FIN) { this.inbound.delete(id); ctl!.close(); }
+  }
+
+  async openStream(): Promise<WritableStream<Uint8Array>> {
+    const id = ++this.lastOutbound;
+    const piece = (flags: number, data: Uint8Array): void => {
+      if (this.ws.readyState !== WebSocket.OPEN) throw new Error('relay socket closed');
+      const p = new Uint8Array(5 + data.length);
+      new DataView(p.buffer).setUint32(0, id);
+      p[4] = flags;
+      p.set(data, 5);
+      this.ws.send(this.frame(RELAY_KIND_STREAM, p));
+    };
+    piece(0, new Uint8Array(0));
+    return new WritableStream<Uint8Array>({
+      write: async (data) => {
+        for (let i = 0; i < data.length; i += RELAY_PIECE) {
+          // A WebSocket has no event for "drained", so look again shortly.
+          while (this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount > RELAY_STREAM_BUFFERED) {
+            await new Promise((r) => setTimeout(r, 5));
+          }
+          piece(0, data.subarray(i, i + RELAY_PIECE));
+        }
+      },
+      close: () => piece(STREAM_FIN, new Uint8Array(0)),
+      abort: () => { try { piece(STREAM_RESET, new Uint8Array(0)); } catch { /* closed */ } },
+    });
   }
 
   sendDatagram(u8: Uint8Array): void {
@@ -155,6 +228,9 @@ export class RelayTransport implements Transport {
     this.done = true;
     try { this.dgCtl.close(); } catch { /* ignore */ }
     try { this.ctlCtl?.close(); } catch { /* ignore */ }
+    try { this.streamsCtl.close(); } catch { /* ignore */ }
+    for (const c of this.inbound.values()) { try { c.error(new Error(reason)); } catch { /* ignore */ } }
+    this.inbound.clear();
     this.resolveClosed(reason);
   }
 

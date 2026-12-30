@@ -58,7 +58,8 @@ never be replayed to a robot.
   newer message on the channel is ready to send, an unfinished older one is
   reset. The receiver delivers whole messages only, and drops one that is older
   than the newest delivered. Sequence numbers are shared with the datagrams, so
-  a channel may mix sizes.
+  a channel may mix sizes. (On an `every` channel they count from 1 in each
+  session, so that the first message already shows whether any are missing.)
 - **`every`:** one long-lived unidirectional stream per channel and direction,
   whatever the size. One channel waiting for a lost packet holds up no other.
 
@@ -95,8 +96,14 @@ protect and gets the whole ceiling. The share is one setting, `message_share`.
   or fill the robot's memory. On overflow the queue is discarded, its stream is
   reset and a new one is opened; the receiver sees the jump in `seq` and raises
   a **gap** event with the number of messages missed.
-- `push_message` and `send` say no when a message is over the limit or the
-  queue is full, instead of dropping it. In C that is a new status code.
+- `push_message` and `send` say no when a message is over the limit, instead of
+  dropping it. In C that is a new status code. `send` also says no when the
+  queue is full. `push_message` cannot: it feeds one queue per pilot, and one
+  slow observer must not make the robot stop sending to the driver. There the
+  overflow is a gap event at both ends (settled in step 2).
+- QUIC's own send buffer is limited to 512 KB per session. At its default of
+  10 MB it would hide more messages than the queue above it holds, and make
+  both the limit and the count of undelivered messages meaningless.
 
 ### 5. What "every" does not promise
 
@@ -183,11 +190,14 @@ video running:
 
 ## Build order
 
-1. Streams in `seyd-transport` and the relay, with tests, unused.
-2. `every` from robot to pilot and back, with limits and gap events.
+1. Streams in `seyd-transport` and the relay, with tests, unused. *Done.*
+2. `every` from robot to pilot and back, with limits and gap events, and the
+   `delivery` and `max_message_bytes` keys in `seydd` and Rust. *Done.*
 3. Large `latest` messages, the budget and the controller change.
 4. `retain`, `max_age_ms`, and the TCP input and output in `seydd`.
-5. C, Python, docs and the integration skill, then the five checks above.
+5. C and Python, then the five checks above.
+
+Each step brings the documentation and the integration skill for what it exposes.
 
 ## Settled with the owner (2026-12-30)
 

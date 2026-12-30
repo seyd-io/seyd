@@ -29,7 +29,7 @@ TABLES = [
 
 TYPE_NAMES = {
     "String": "string", "PathBuf": "path", "u16": "integer", "u32": "integer", "bool": "boolean",
-    "Option<String>": "string", "Vec<Layer>": "array of tables", "ChannelKind": '`"video"` \\| `"sensor"` \\| `"command"`',
+    "Option<String>": "string", "Vec<Layer>": "array of tables", "Delivery": '`"latest"` \\| `"every"`', "ChannelKind": '`"video"` \\| `"sensor"` \\| `"command"`',
 }
 
 
@@ -73,7 +73,7 @@ def field_row(f: dict, defaults: dict[str, str]) -> str:
         default = f"`{defaults.get(fn, fn)}`"
         required = "no"
     elif "default" in serde:
-        default = "empty" if f["type"].startswith(("Vec", "Option")) else "`0`/`false`"
+        default = '`"latest"`' if f["type"] == "Delivery" else "empty" if f["type"].startswith(("Vec", "Option")) else "`0`/`false`"
         required = "no"
     else:
         default, required = "—", "**yes**"

@@ -169,8 +169,25 @@ that zeroes when repeats stop.
 **Sensor input.** Send one datagram per message to the `input` address; each
 reaches every connected pilot as one sensor message.
 
+**Delivery.** Per sensor and command channel, two keys:
+
+- `delivery = "latest"` (default) for anything repeated: joystick, position,
+  scan. A lost message is replaced by the next. One message must fit a QUIC
+  datagram, about 1 kB; larger ones are dropped and the first is logged.
+- `delivery = "every"` for anything said once: mode switch, photo, log line,
+  parameter. Each arrives, in order, while the session lives; nothing is carried
+  over to the next session. **Never for motion**: after a stall the commands
+  arrive late, all at once.
+- `max_message_bytes`: at most 65507, the default, because the input and output
+  are UDP. Set it low on a command channel. macOS sends at most 9216 bytes per
+  UDP datagram unless `net.inet.udp.maxdgram` is raised.
+
+A working file with both is `examples/messages-robot/seydd.toml`. Large
+messages on `every` share the link with the video without a limit for now, so
+keep them small and occasional.
+
 **Publisher control.** Bind the `[publisher_control]` port and consume
-best-effort JSON, one object per datagram, four types:
+best-effort JSON, one object per datagram, five types:
 
 ```json
 {"type": "video-config", "channel": 1, "profile": "balanced",
@@ -179,6 +196,7 @@ best-effort JSON, one object per datagram, four types:
 {"type": "recovery-request", "channel": 1, "kind": "idr", "reason": "pilot-loss"}
 {"type": "layer", "channel": 1, "layer": 0, "name": "low", "reason": "down"}
 {"type": "session", "state": "started"|"ended", "session_id": "…", "role": "driver"|"observer", "sessions": 1}
+{"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"}
 ```
 
 - `video-config`: Seyd's targets for the encoder, sent once at start
@@ -194,6 +212,10 @@ best-effort JSON, one object per datagram, four types:
 - `layer`: the forwarded simulcast layer changed; force a keyframe on the
   named stream if possible so the switch lands on the next frame.
 - `session` with `state: "ended"` and `sessions: 0`: park actuators.
+- `message-gap`: messages on a `delivery = "every"` channel are missing and
+  will not come. `skipped`: commands the pilot gave up on. `overflow`: one slow
+  pilot lost its queue of sensor messages. `session-ended`: a pilot left with
+  some still waiting. Log it; for commands, keep the robot in its reported state.
 
 The worked example is `examples/demo-robot/bridge.py`: binds both ports,
 speaks the camera's ISAPI, coalesces writes, drops stale commands, homes the

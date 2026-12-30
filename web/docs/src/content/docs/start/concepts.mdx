@@ -35,8 +35,15 @@ three kinds.
 | Kind | Direction | Carries |
 |---|---|---|
 | `video` | robot to pilot | Encoded access units, chunked into FEC blocks |
-| `sensor` | robot to pilot | One message per datagram |
-| `command` | pilot to robot | One message per datagram, from the driver only |
+| `sensor` | robot to pilot | Messages, to every pilot |
+| `command` | pilot to robot | Messages, from the driver only |
+
+A sensor or command channel also says how it delivers. On a `latest` channel,
+the default, the newest message counts and a lost one is not sent again: right
+for joysticks and positions. On an `every` channel each message arrives, in
+order, while the session lives: right for mode switches and log lines.
+[Messages](/docs/robot/messages/) has the limits and what happens to messages
+that do not make it.
 
 Channels are numbered from 1 in the order they are declared; channel 0 is the
 control stream and never appears in a datagram. A channel's `codec` is a

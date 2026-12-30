@@ -16,6 +16,7 @@
 use crate::auth::TokenVerifier;
 use crate::channels::ChannelSpec;
 use crate::engine::{Engine, EngineConfig, Event, Role, VideoFrame};
+use crate::messages::{GapReason, MessageError};
 use seyd_signal_client::messages::{Announce, Candidate, ChannelInfo};
 use seyd_transport::{Cert, Endpoint, TransportConfig};
 use std::net::IpAddr;
@@ -96,6 +97,15 @@ pub enum AgentEvent {
     Command {
         channel: u8,
         payload: bytes::Bytes,
+    },
+    /// Messages on an `every` channel are missing and will not come (ADR 0013):
+    /// commands the pilot gave up on, or sensor messages one pilot did not get.
+    /// `signal_id` names the session.
+    MessageGap {
+        signal_id: String,
+        channel: u8,
+        missed: u32,
+        reason: GapReason,
     },
     /// Seyd's request to the publisher (`video-config`).
     RequestedConfig(serde_json::Value),
@@ -253,9 +263,20 @@ impl Agent {
         self.engine.push_video_layer(channel, layer, frame);
     }
 
-    /// Hand a message to a sensor channel.
-    pub fn push_message(&self, channel: u8, payload: &[u8]) {
-        self.engine.push_message(channel, payload);
+    /// Send a message on a sensor channel to every connected pilot. Never
+    /// blocks.
+    ///
+    /// `Ok` means accepted, not delivered. On a [`Delivery::Latest`] channel a
+    /// lost message is replaced by the next one. On a [`Delivery::Every`]
+    /// channel each pilot gets all of them in order; one that cannot keep up
+    /// loses its queue, and [`AgentEvent::MessageGap`] says so.
+    ///
+    /// A message that is too large is refused with an error, not cut.
+    ///
+    /// [`Delivery::Latest`]: crate::Delivery::Latest
+    /// [`Delivery::Every`]: crate::Delivery::Every
+    pub fn push_message(&self, channel: u8, payload: &[u8]) -> Result<(), MessageError> {
+        self.engine.push_message(channel, payload)
     }
 
     pub fn channels(&self) -> &[ChannelSpec] {
@@ -448,6 +469,7 @@ async fn maintain(
                         AgentEvent::SessionEnded { signal_id, reason }
                     }
                     Event::Command { channel, payload } => AgentEvent::Command { channel, payload },
+                    Event::MessageGap { signal_id, channel, missed, reason } => AgentEvent::MessageGap { signal_id, channel, missed, reason },
                     Event::RequestedConfig(v) => AgentEvent::RequestedConfig(v),
                     Event::RecoveryRequest { channel, kind, reason } => AgentEvent::RecoveryRequest { channel, kind, reason },
                     Event::LayerChanged { channel, layer, name, reason } => AgentEvent::LayerChanged { channel, layer, name, reason },

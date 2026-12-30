@@ -1898,6 +1898,7 @@ dependencies = [
  "seyd-signal-client",
  "seyd-transport",
  "seyd-wire",
+ "thiserror",
  "tokio",
  "tokio-tungstenite",
  "tracing",

@@ -3,6 +3,7 @@
 //! `seydd.toml` — see docs/protocol/seydd.md.
 
 use serde::Deserialize;
+use seyd_core::Delivery;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -153,7 +154,23 @@ pub struct Channel {
     /// what the publisher can deliver.
     #[serde(default)]
     pub max_bitrate_kbps: u32,
+    /// How a `sensor` or `command` channel delivers its messages. `latest`
+    /// (the default): the newest counts and a lost one is not sent again, for
+    /// joysticks and positions. `every`: each one arrives, in order, while the
+    /// session lives, for mode switches and log lines. Never use `every` for
+    /// motion.
+    #[serde(default)]
+    pub delivery: Delivery,
+    /// The largest message a `sensor` or `command` channel carries, in bytes;
+    /// larger ones are refused. 0 (the default) means 65507, which is also the
+    /// most, because the daemon's inputs and outputs are UDP datagrams. A
+    /// `latest` channel is limited to about 1 kB whatever this says.
+    #[serde(default)]
+    pub max_message_bytes: u32,
 }
+
+/// The most payload one UDP datagram over IPv4 can hold.
+pub const MAX_UDP_MESSAGE: u32 = 65_507;
 
 impl Channel {
     /// The channel's inputs as `(layer_id, url)`, lowest layer first. A
@@ -228,6 +245,22 @@ impl Config {
             anyhow::bail!("unknown qos_profile {:?}", self.agent.qos_profile);
         }
         for c in &self.channels {
+            if c.kind == ChannelKind::Video
+                && (c.delivery != Delivery::default() || c.max_message_bytes != 0)
+            {
+                anyhow::bail!(
+                    "channel {:?}: `delivery` and `max_message_bytes` are for sensor and \
+                     command channels; video has its own delivery",
+                    c.name
+                );
+            }
+            if c.max_message_bytes > MAX_UDP_MESSAGE {
+                anyhow::bail!(
+                    "channel {:?}: `max_message_bytes` can be at most {MAX_UDP_MESSAGE}, the \
+                     most a UDP datagram holds",
+                    c.name
+                );
+            }
             if !c.layers.is_empty() {
                 if c.kind != ChannelKind::Video {
                     anyhow::bail!(
@@ -302,6 +335,30 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MESSAGES: &str = include_str!("../../../examples/messages-robot/seydd.toml");
+
+    #[test]
+    fn the_messages_example_declares_both_kinds_of_delivery() {
+        let cfg: Config = toml::from_str(MESSAGES).unwrap();
+        cfg.validate().unwrap();
+        let got: Vec<_> = cfg.channels.iter().map(|c| c.delivery).collect();
+        use Delivery::{Every, Latest};
+        assert_eq!(got, [Latest, Every, Latest, Every]);
+        assert_eq!(cfg.channels[3].max_message_bytes, 4096);
+    }
+
+    #[test]
+    fn delivery_settings_that_cannot_work_are_refused() {
+        let refused = |from: &str, to: &str| {
+            let cfg: Config = toml::from_str(&MESSAGES.replacen(from, to, 1)).unwrap();
+            cfg.validate().unwrap_err().to_string()
+        };
+        assert!(refused("= 4096", "= 65508").contains("65507"));
+        let video = "kind = \"video\"\ndelivery = \"every\"";
+        assert!(refused("kind  = \"sensor\"", video).contains("video"));
+        assert!(toml::from_str::<Config>(&MESSAGES.replace("\"every\"", "\"some\"")).is_err());
+    }
 
     #[test]
     fn parses_reference_config() {

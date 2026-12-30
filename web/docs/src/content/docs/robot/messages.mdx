@@ -1,0 +1,73 @@
+---
+title: "Messages: the newest, or every one"
+description: Choose how a sensor or command channel delivers, know the size limits, and handle the messages that did not make it.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import messagesToml from '@repo/examples/messages-robot/seydd.toml?raw';
+import modeSwitch from '@repo/sdks/js/core/examples/mode-switch.ts?raw';
+
+A sensor or command channel carries messages: opaque bytes that Seyd delivers whole and never looks into. The robot says, per channel, what should happen when the network loses one.
+
+| `delivery` | Use it for | What happens to a lost message |
+|---|---|---|
+| `latest` (the default) | Joystick, position, laser scan: anything repeated | Nothing. The next one replaces it, and is never held up by it. |
+| `every` | Mode switch, "take photo", log line, parameter: anything said once | It is sent again until it arrives, in order, for as long as the session lives. |
+
+:::danger[Never put motion on `every`]
+After a stall in the network, the steering commands from the stall would all arrive at once, late, and in order. Repeat velocities on a `latest` channel, and stop the robot when they stop coming.
+:::
+
+While one channel waits for a lost message to be sent again, the other channels and the video carry on.
+
+## Declare it on the robot
+
+This is a complete daemon configuration, rendered from the repository.
+
+<Code code={messagesToml} lang="toml" title="examples/messages-robot/seydd.toml" />
+
+In Rust, the same two settings are fields of `ChannelSpec`: `delivery: Delivery::Every` and `max_message_bytes`. The C and Python SDKs cannot set them yet: every channel they declare is `latest`. If you need `every` from C or Python today, run the daemon next to your program.
+
+The pilot does not choose. It reads the setting from the robot, in `delivery` on each entry of `session.channels`.
+
+## Limits
+
+| Limit | Value | When it is exceeded |
+|---|---|---|
+| Message on a `latest` channel | One datagram, about 1 kB. The exact size depends on the path. | Refused |
+| Message on an `every` channel | `max_message_bytes`: 1 MiB unless set, at most 16 MiB. With the daemon 65,507 bytes, the most a UDP datagram holds. | Refused |
+| Waiting on an `every` channel | 4 MiB per session, or two of its largest messages if that is more | Commands: `send` refuses. Sensor messages: that pilot's queue is discarded and reported as a gap. |
+
+Refused means that you are told and nothing is sent. `session.send()` returns `false`, `Agent::push_message` returns an error, and the daemon and the C library write a line in the log.
+
+A robot has one queue for each pilot, so an observer on a slow phone cannot delay the driver or fill the robot's memory.
+
+:::caution
+Large messages on an `every` channel share the link with the video, and nothing limits their share yet. Keep them small and occasional.
+:::
+
+## When messages are missing
+
+`every` ends with the session. What had not arrived when the link died is not sent on the next one, because a robot that has moved on should not be handed old orders. You are told instead:
+
+| Where | How | Reasons |
+|---|---|---|
+| In the browser | the `message-gap` event, `{ channel, missed, reason }` | `skipped`: the robot discarded sensor messages this pilot was too slow to take. `not-sent`: your commands had not left the browser when the link died. |
+| Daemon | a `message-gap` message on the publisher-control port | `skipped`: the pilot gave up on commands it had already numbered. `overflow`: a pilot was too slow and its queue was discarded. `session-ended`: a pilot left with messages still waiting. |
+| Rust | `AgentEvent::MessageGap` | The same three, as `GapReason` |
+
+`missed` counts what is known to be missing. A message that had been handed to the network just before the link died may be lost without being counted, so treat the end of a session as "the last commands may not have arrived".
+
+## Arriving is not acting
+
+A command that reached the robot has not necessarily been carried out. Have the robot report the state it is in on a sensor channel, and show the operator that, not the button they pressed.
+
+<Code code={modeSwitch} lang="ts" title="sdks/js/core/examples/mode-switch.ts" />
+
+A command can also be old when it arrives, if the network stalled for some seconds. If that matters, put the time in the message and let the robot decide.
+
+## Older versions
+
+Robots and pilots from before this setting existed keep working. Between an old and a new one, an `every` channel behaves as `latest`: messages that fit in a datagram are sent once, larger ones are refused. The browser can tell: `delivery` is then missing from the channel.
+
+The byte layout is in the [protocol contract](/docs/reference/protocol/chunks/), and the reasoning in [ADR 0013](/docs/reference/adr/0013-messages-of-any-size/).

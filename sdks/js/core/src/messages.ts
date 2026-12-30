@@ -1,0 +1,149 @@
+// Copyright 2026 Anton Gravestam
+// SPDX-License-Identifier: Apache-2.0
+// Messages on one-way streams (ADR 0013): the framing, the queue of commands
+// on an `every` channel, and the reader for what the robot sends.
+// Layout: docs/protocol/chunks.md, "Messages on streams"; the robot's side is
+// packages/seyd-core/src/messages.rs.
+import { ChannelInfo } from './types.js';
+
+export const STREAM_VERSION = 1;
+export const MESSAGE_HEADER = 12;
+/** The size limit of a message on a channel that announces none. */
+export const DEFAULT_MAX_MESSAGE_BYTES = 1024 * 1024;
+const MIN_QUEUE_BYTES = 4 * 1024 * 1024;
+
+export function messageLimit(ch: ChannelInfo): number {
+  return ch.max_message_bytes || DEFAULT_MAX_MESSAGE_BYTES;
+}
+
+/** What an `every` channel may hold unsent; more is refused by `send`. */
+export function queueLimit(ch: ChannelInfo): number {
+  return Math.max(MIN_QUEUE_BYTES, 2 * (messageLimit(ch) + MESSAGE_HEADER));
+}
+
+export function encodeStreamMessage(seq: number, sendTsUs: number, payload: Uint8Array): Uint8Array {
+  const out = new Uint8Array(MESSAGE_HEADER + payload.length);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, seq);
+  v.setUint32(4, sendTsUs >>> 0);
+  v.setUint32(8, payload.length);
+  out.set(payload, MESSAGE_HEADER);
+  return out;
+}
+
+/** Writes the commands of one `every` channel, in order, for one session. */
+export class Outbox {
+  private waiting: Uint8Array[] = [];
+  private writing = false;
+  private stream: WritableStreamDefaultWriter<Uint8Array> | null = null;
+  private seq = 0;
+  private stopped = false;
+
+  constructor(
+    private channelId: number,
+    private open: () => Promise<WritableStream<Uint8Array>>,
+    private o: { now: () => number; onSettled: (bytes: number) => void; onLost: (missed: number) => void },
+  ) {}
+
+  push(payload: Uint8Array): void {
+    this.waiting.push(encodeStreamMessage(++this.seq, this.o.now(), payload));
+    if (!this.writing) void this.drain();
+  }
+
+  private async drain(): Promise<void> {
+    this.writing = true;
+    while (this.waiting.length && !this.stopped) {
+      const m = this.waiting[0];
+      try {
+        if (!this.stream) {
+          const s = (await this.open()).getWriter();
+          s.closed.catch(() => { /* seen by the write */ });
+          this.stream = s;
+          await s.write(new Uint8Array([STREAM_VERSION, this.channelId]));
+        }
+        await this.stream.write(m);
+      } catch {
+        // The robot refused the stream or the session is ending. What was
+        // queued is lost; a later command starts a new stream.
+        this.stream = null;
+        if (!this.stopped) this.lose();
+        break;
+      }
+      if (this.stopped) break;
+      this.waiting.shift();
+      this.o.onSettled(m.length);
+    }
+    this.writing = false;
+  }
+
+  private lose(): void {
+    const lost = this.waiting;
+    this.waiting = [];
+    if (!lost.length) return;
+    this.o.onSettled(lost.reduce((n, m) => n + m.length, 0));
+    this.o.onLost(lost.length);
+  }
+
+  /** The session is over: report what never left. */
+  stop(): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    this.lose();
+  }
+}
+
+/** Reads exact lengths from a byte stream. */
+class ByteReader {
+  private chunk: Uint8Array = new Uint8Array(0);
+  constructor(private r: ReadableStreamDefaultReader<Uint8Array>) {}
+
+  /** Exactly `n` bytes, or null when the stream ends first. */
+  async take(n: number): Promise<Uint8Array | null> {
+    const out = new Uint8Array(n);
+    let have = 0;
+    while (have < n) {
+      if (!this.chunk.length) {
+        const { value, done } = await this.r.read();
+        if (done) return null;
+        this.chunk = value;
+        continue;
+      }
+      const part = this.chunk.subarray(0, n - have);
+      out.set(part, have);
+      have += part.length;
+      this.chunk = this.chunk.subarray(part.length);
+    }
+    return out;
+  }
+}
+
+export interface StreamMessage { seq: number; sendTs: number; payload: Uint8Array }
+
+/**
+ * Read one stream from the robot. `accept` is asked once, with the channel id,
+ * for the size limit, or null to refuse the stream. Resolves when it ends.
+ */
+export async function readMessages(
+  stream: ReadableStream<Uint8Array>,
+  accept: (channelId: number) => number | null,
+  onMessage: (channelId: number, m: StreamMessage) => void,
+): Promise<void> {
+  const reader = stream.getReader();
+  const bytes = new ByteReader(reader);
+  try {
+    const head = await bytes.take(2);
+    if (!head) return;
+    const limit = head[0] === STREAM_VERSION ? accept(head[1]) : null;
+    while (limit !== null) {
+      const h = await bytes.take(MESSAGE_HEADER);
+      if (!h) return;
+      const v = new DataView(h.buffer);
+      const length = v.getUint32(8);
+      if (length > limit) break; // before anything of that size is allocated
+      const payload = await bytes.take(length);
+      if (!payload) return;
+      onMessage(head[1], { seq: v.getUint32(0), sendTs: v.getUint32(4), payload });
+    }
+    await reader.cancel();
+  } catch { /* reset, or the session ended */ }
+}

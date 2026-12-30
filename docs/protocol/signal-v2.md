@@ -102,8 +102,8 @@ inside frames.
 A `kind 3` frame is `[3, stream u32 BE, flags u8, bytes]`, at most 16 KB of
 bytes so that video goes between pieces. Each side numbers the streams it opens
 from 1 and sends an empty first piece in number order; flag `1` ends the
-stream, flag `2` resets it. A peer that knows no `kind 3` ignores it. No
-channel uses these streams yet.
+stream, flag `2` resets it. A peer that knows no `kind 3` ignores it. The
+streams carry the messages of `every` channels (`chunks.md`).
 
 Ordering: the pilot attaches → the server sends the robot `relay-open` → the
 robot attaches → the server sends both `relay-attached`. Closing either socket

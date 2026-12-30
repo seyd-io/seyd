@@ -35,12 +35,15 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
-use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, oneshot, watch, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_tungstenite::tungstenite::Message;
 
 pub const KIND_DATAGRAM: u8 = 1;
 pub const KIND_CONTROL: u8 = 2;
 pub const KIND_STREAM: u8 = 3;
+
+/// How long a closing session may take to send what is queued.
+const CLOSE_GRACE: Duration = Duration::from_secs(1);
 
 const FLAG_FIN: u8 = 1;
 const FLAG_RESET: u8 = 2;
@@ -93,6 +96,7 @@ pub struct Relay {
     /// One piece on its way at a time, whichever stream it is from: the next
     /// waits until this one is written, behind any video queued meanwhile.
     piece: Arc<Semaphore>,
+    stop: Arc<Notify>,
 }
 
 fn piece(number: u32, flags: u8, data: &[u8]) -> Bytes {
@@ -332,6 +336,7 @@ impl Relay {
 
     pub fn close(&self, reason: &str) {
         let _ = self.out.send(Out::Close(reason.to_string()));
+        self.stop.notify_one();
     }
 
     pub async fn closed(&self) {
@@ -394,6 +399,7 @@ pub(crate) async fn connect(
     let (st_tx, st_rx) = mpsc::channel::<StreamReceiver>(MAX_INBOUND);
     let mut inbound = Inbound::new(st_tx);
     let pieces = Arc::new(Semaphore::new(1));
+    let stop = Arc::new(Notify::new());
     let (closed_tx, closed_rx) = watch::channel(false);
     let queued = Arc::new(AtomicUsize::new(0));
     let bytes_tx = Arc::new(AtomicU64::new(0));
@@ -421,6 +427,7 @@ pub(crate) async fn connect(
         closed: closed_rx,
         last_stream: Mutex::new(0),
         piece: pieces.clone(),
+        stop: stop.clone(),
     };
 
     tokio::spawn(async move {
@@ -429,99 +436,109 @@ pub(crate) async fn connect(
         let epoch = Instant::now();
         let mut ctl_buf = vec![0u8; 16 * 1024];
         let mut dropped = 0u64;
-        let reason: String = loop {
-            tokio::select! {
-                out = out_rx.recv() => {
-                    match out {
-                        Some(Out::Frame(frame, release)) => {
-                            let len = frame.len() as u64;
-                            let res = sink.send(Message::Binary(frame)).await;
-                            if release > 0 {
-                                queued.fetch_sub(release, Ordering::Relaxed);
+        let work = async {
+            loop {
+                tokio::select! {
+                    out = out_rx.recv() => {
+                        match out {
+                            Some(Out::Frame(frame, release)) => {
+                                let len = frame.len() as u64;
+                                let res = sink.send(Message::Binary(frame)).await;
+                                if release > 0 {
+                                    queued.fetch_sub(release, Ordering::Relaxed);
+                                }
+                                if res.is_err() {
+                                    break "write failed".to_string();
+                                }
+                                bytes_tx.fetch_add(len, Ordering::Relaxed);
                             }
-                            if res.is_err() {
-                                break "write failed".to_string();
+                            Some(Out::Piece(frame, _permit)) => {
+                                let len = frame.len() as u64;
+                                if sink.send(Message::Binary(frame)).await.is_err() {
+                                    break "write failed".to_string();
+                                }
+                                bytes_tx.fetch_add(len, Ordering::Relaxed);
                             }
-                            bytes_tx.fetch_add(len, Ordering::Relaxed);
-                        }
-                        Some(Out::Piece(frame, _permit)) => {
-                            let len = frame.len() as u64;
-                            if sink.send(Message::Binary(frame)).await.is_err() {
-                                break "write failed".to_string();
+                            Some(Out::Close(reason)) => {
+                                let _ = sink.send(Message::Close(None)).await;
+                                break reason;
                             }
-                            bytes_tx.fetch_add(len, Ordering::Relaxed);
-                        }
-                        Some(Out::Close(reason)) => {
-                            let _ = sink.send(Message::Close(None)).await;
-                            break reason;
-                        }
-                        None => break "session dropped".to_string(),
-                    }
-                }
-                n = ctl_out_task.read(&mut ctl_buf) => {
-                    match n {
-                        Ok(0) | Err(_) => break "control writer closed".to_string(),
-                        Ok(n) => {
-                            let mut frame = BytesMut::with_capacity(n + 1);
-                            frame.extend_from_slice(&[KIND_CONTROL]);
-                            frame.extend_from_slice(&ctl_buf[..n]);
-                            if sink.send(Message::Binary(frame.freeze())).await.is_err() {
-                                break "write failed".to_string();
-                            }
+                            None => break "session dropped".to_string(),
                         }
                     }
-                }
-                msg = stream.next() => {
-                    match msg {
-                        Some(Ok(Message::Binary(b))) => {
-                            match b.first().copied() {
-                                Some(KIND_DATAGRAM) => {
-                                    if dg_tx.try_send(b.slice(1..)).is_err() {
-                                        dropped += 1;
+                    n = ctl_out_task.read(&mut ctl_buf) => {
+                        match n {
+                            Ok(0) | Err(_) => break "control writer closed".to_string(),
+                            Ok(n) => {
+                                let mut frame = BytesMut::with_capacity(n + 1);
+                                frame.extend_from_slice(&[KIND_CONTROL]);
+                                frame.extend_from_slice(&ctl_buf[..n]);
+                                if sink.send(Message::Binary(frame.freeze())).await.is_err() {
+                                    break "write failed".to_string();
+                                }
+                            }
+                        }
+                    }
+                    msg = stream.next() => {
+                        match msg {
+                            Some(Ok(Message::Binary(b))) => {
+                                match b.first().copied() {
+                                    Some(KIND_DATAGRAM) => {
+                                        if dg_tx.try_send(b.slice(1..)).is_err() {
+                                            dropped += 1;
+                                        }
+                                    }
+                                    Some(KIND_CONTROL) => {
+                                        let ok = ctl_in_task.write_all(&b[1..]).await.is_ok();
+                                        if !ok {
+                                            break "control reader closed".to_string();
+                                        }
+                                    }
+                                    Some(KIND_STREAM) => inbound.piece(b),
+                                    _ => {}
+                                }
+                            }
+                            Some(Ok(Message::Pong(p))) => {
+                                if p.len() == 8 {
+                                    let sent = u64::from_be_bytes(p[..8].try_into().unwrap());
+                                    let now = epoch.elapsed().as_micros() as u64;
+                                    let ms = now.saturating_sub(sent) as f64 / 1000.0;
+                                    let mut r = rtt.lock().unwrap();
+                                    r.rtt_ms = ms;
+                                    if r.min_rtt_ms == 0.0 || ms < r.min_rtt_ms {
+                                        r.min_rtt_ms = ms;
                                     }
                                 }
-                                Some(KIND_CONTROL) => {
-                                    let ok = ctl_in_task.write_all(&b[1..]).await.is_ok();
-                                    if !ok {
-                                        break "control reader closed".to_string();
-                                    }
-                                }
-                                Some(KIND_STREAM) => inbound.piece(b),
-                                _ => {}
                             }
-                        }
-                        Some(Ok(Message::Pong(p))) => {
-                            if p.len() == 8 {
-                                let sent = u64::from_be_bytes(p[..8].try_into().unwrap());
-                                let now = epoch.elapsed().as_micros() as u64;
-                                let ms = now.saturating_sub(sent) as f64 / 1000.0;
-                                let mut r = rtt.lock().unwrap();
-                                r.rtt_ms = ms;
-                                if r.min_rtt_ms == 0.0 || ms < r.min_rtt_ms {
-                                    r.min_rtt_ms = ms;
+                            Some(Ok(Message::Text(t))) => {
+                                // `relay-closed` and friends: the cloud ending the session.
+                                tracing::debug!(session = id, msg = %t, "relay text");
+                                if t.contains("relay-closed") || t.contains("denied") {
+                                    break "relay closed".to_string();
                                 }
                             }
+                            Some(Ok(Message::Close(_))) | None => break "relay socket closed".to_string(),
+                            Some(Ok(_)) => {}
+                            Some(Err(e)) => break format!("relay error: {e}"),
                         }
-                        Some(Ok(Message::Text(t))) => {
-                            // `relay-closed` and friends: the cloud ending the session.
-                            tracing::debug!(session = id, msg = %t, "relay text");
-                            if t.contains("relay-closed") || t.contains("denied") {
-                                break "relay closed".to_string();
-                            }
-                        }
-                        Some(Ok(Message::Close(_))) | None => break "relay socket closed".to_string(),
-                        Some(Ok(_)) => {}
-                        Some(Err(e)) => break format!("relay error: {e}"),
                     }
-                }
-                _ = ping.tick() => {
-                    let ts = (epoch.elapsed().as_micros() as u64).to_be_bytes();
-                    if sink.send(Message::Ping(Bytes::copy_from_slice(&ts))).await.is_err() {
-                        break "ping failed".to_string();
+                    _ = ping.tick() => {
+                        let ts = (epoch.elapsed().as_micros() as u64).to_be_bytes();
+                        if sink.send(Message::Ping(Bytes::copy_from_slice(&ts))).await.is_err() {
+                            break "ping failed".to_string();
+                        }
                     }
                 }
             }
         };
+        // A close waits its turn behind what is queued, and on a socket nobody
+        // reads that turn never comes: a revoked pilot would keep its place.
+        let forced = async {
+            stop.notified().await;
+            tokio::time::sleep(CLOSE_GRACE).await;
+            "closed with data unsent".to_string()
+        };
+        let reason: String = tokio::select! { r = work => r, r = forced => r };
         if dropped > 0 {
             tracing::debug!(
                 session = id,
@@ -591,6 +608,20 @@ mod tests {
         task.await.unwrap();
     }
 
+    #[tokio::test]
+    async fn a_session_whose_pilot_reads_nothing_still_closes() {
+        let (s, _ws) = pair().await;
+        let mut st = s.open_stream().await.unwrap();
+        // More than the sockets on both ends can hold.
+        let stuck = st.write(Bytes::from(vec![0u8; 64 << 20]));
+        let stuck = tokio::time::timeout(Duration::from_millis(500), stuck).await;
+        assert!(stuck.is_err(), "the socket took everything");
+        s.close(0, "revoked");
+        tokio::time::timeout(Duration::from_secs(4), s.closed())
+            .await
+            .expect("closes although the socket is full");
+    }
+
     /// The queue itself, with nobody writing it to a socket: whatever a stream
     /// has left, video queued now goes out after at most one piece.
     #[tokio::test]
@@ -609,6 +640,7 @@ mod tests {
             closed: watch::channel(false).1,
             last_stream: Mutex::new(0),
             piece: Arc::new(Semaphore::new(1)),
+            stop: Arc::default(),
         };
         let mut a = relay.open_stream().unwrap();
         let mut b = relay.open_stream().unwrap();
