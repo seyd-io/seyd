@@ -1,7 +1,7 @@
 # The pilot page
 
-The operator opens a web page in Chrome or Edge (desktop or Android; Safari
-has no WebTransport, so nothing on iPhone or iPad). `@seyd/web` is three
+The operator opens a web page in Chrome or Edge (desktop or Android;
+Safari, Firefox, iPhone and iPad are unsupported). `@seyd/web` is three
 framework-free custom elements over `@seyd/core`'s `SeydSession`; use the
 elements inside any page or framework, or the session directly under a UI of
 your own. There is no React package; the elements are the integration.

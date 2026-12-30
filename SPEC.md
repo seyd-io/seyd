@@ -130,7 +130,7 @@ Seyd exposes SDKs and APIs. Integrators build the robot agent and the operator a
 An operator takes full manual control of a vehicle in real time. Latency is critical — commands and video must be synchronized to avoid disorientation and accidents.
 
 - **Example:** A delivery robot is stuck; a remote operator steers it around the obstacle. An AV prototype leaves its envelope on a test range; the safety operator takes over from the control room.
-- **Latency target:** <100ms end-to-end (achievable on continental connections; ~150–200ms intercontinental is realistic physics-limited floor). Measured in the field: 17–31 ms median glass-to-glass over one and two cellular hops (see Latency Reality).
+- **Latency target:** <100ms end-to-end (achievable on continental connections; ~150–200ms intercontinental is realistic physics-limited floor). Measured in the field: 17–31 ms median from sending to reassembly over one and two cellular hops. Camera to screen has not been measured (see Latency Reality).
 
 ### 2. Supervisory Control
 An autonomous vehicle operates on its own but streams video and sensor data to an operator dashboard. The operator monitors and can intervene at any time.
@@ -212,7 +212,7 @@ docs/protocol/chunks.md (ADR 0001).
 
 ### Video channels
 - Direction: vehicle → operator. Payload: H.264 Annex B access units, forwarded byte-for-byte.
-- Carried as QUIC datagrams in FEC blocks (8 data chunks + Reed-Solomon parity per block), with per-chunk send timestamps and per-frame capture timestamps for real glass-to-glass measurement.
+- Carried as QUIC datagrams in FEC blocks (8 data chunks + Reed-Solomon parity per block), with per-chunk send timestamps and per-frame capture timestamps, which measure the delay from sending to reassembly and pace the presentation.
 - Whole frame or nothing: a frame is admitted before its first chunk leaves and then sent in full; keyframes are never dropped; a bounded in-order queue with keyframe flush prevents latency accumulation.
 - Multiple video channels (multi-camera) are representable in the wire format; fan-out to many sessions is implemented.
 
@@ -249,21 +249,25 @@ Understanding the true latency budget is critical for product positioning.
 The prototype-era analysis holds; it is now backed by field measurements of
 the shipped stack (2026-08-30/31, Hikvision 720p25 demo, docs/field-test.md):
 
-| Path | RTT | Glass-to-glass p50 / p95 | True loss |
+| Path | RTT | Sending to reassembly p50 / p95 | True loss |
 |---|---|---|---|
 | LAN (`host`) | ~1 ms | **<1 ms / 3 ms** | 0 |
 | Pilot on 4G hotspot, robot on office LAN (`srflx`, hole-punched) | 21–44 ms | **17–25 ms / 50 ms** | 0.0–0.4 % |
 | Pilot on 4G hotspot, robot behind 4G router (`portmap`, double cellular) | 51 ms | **31 ms / 59 ms** | 0.0 % |
 
-Glass-to-glass here is measured, not estimated: capture and send timestamps
-travel in the wire format and the pilot syncs clocks over the control stream.
+This is **not** glass-to-glass. Send timestamps travel in the wire format and
+the pilot syncs clocks over the control stream, so the figure covers the network
+and reassembly. It leaves out the camera and its encoder, the decoder, the 50 to
+150 ms a frame is held for even pacing, and the screen. Camera to screen has not
+been measured; `docs/latency-sources.md` §9 estimates 200–250 ms on `balanced`
+and about 150 ms on `latency`, on a clean link.
+
 The p95 tail is dominated by keyframe serialization on thin uplinks (a
 30–60 KB IDR over ~2 Mbps is ~200 ms of wire time) — the motivation for the
 planned LTR/intra-refresh recovery (PLAN.md §1.2).
 
-**Realistic positioning targets:** network RTT/2 plus a few milliseconds of
-software. Continental 70–120 ms glass-to-glass; intercontinental 150–250 ms,
-physics-limited — no protocol choice changes that materially.
+**What can be promised:** nothing about camera to screen until it is measured
+(PLAN.md item 36). The network adds RTT/2, and no protocol choice changes that.
 
 **Cellular networks:** loss is transient (handovers), not congestion, and
 jitter is bursty. Backing off on loss is wrong, and treating jitter as loss is
@@ -285,25 +289,30 @@ The responsibility for codec compatibility sits with the robot-side publisher. H
 
 For robots that output an incompatible format (H.265, raw YUV, proprietary codec): an optional **transcoding sidecar** — a standalone container the customer runs on their own infrastructure between the robot and the agent — keeps Seyd itself out of the encoding business and off the latency path.
 
-### Why WebRTC Is Wrong for Teleoperation
+### Seyd and WebRTC
 
-WebRTC was designed for video calls, where smooth playback is more important than minimum latency. For teleoperation, this is exactly backward.
+An earlier version of this section said that WebRTC is wrong for teleoperation.
+Two of its reasons were not true (corrected 2026-12-30):
 
-**The jitter buffer problem.** WebRTC's browser jitter buffer delays frame delivery to absorb network jitter. It is controlled by the browser, not the application — you can hint at a target but cannot zero it out. The effective floor is 50–200ms. For a teleoperation control loop, this is catastrophic: an operator sees the world as it was 50–200ms ago, then sends a command, then waits for the vehicle to respond.
+- **WebRTC does not need a second encoding.** A robot can packetise the H.264 it
+  already has. GStreamer's `webrtcsink` and LiveKit both accept encoded video.
+- **The browser's jitter buffer has no 50–200 ms floor.** A page can ask for a
+  target of zero. Transitive Robotics measured about 10 ms in it on a remote
+  link. Seyd itself holds a frame for 50 to 150 ms, depending on the profile.
 
-**The double encode/decode problem.** A WebRTC robot agent must decode the incoming H.264 stream to attach it to a media track — which then re-encodes it for delivery. Two full encode/decode cycles before the browser's own decode; each adds ~10ms and degrades image quality.
+WebRTC also paces, resends, repairs and adapts its bitrate, connects through more
+kinds of router (ICE), and works in every current browser.
 
-**Latency comparison (LAN, measured on the prototype and confirmed on the Seyd stack):**
+What Seyd does differently today:
 
-| Stage | WebRTC + re-encode | Seyd (QUIC + WebCodecs) |
-|---|---|---|
-| H.264 encode | ~10ms | ~10ms |
-| Decode + re-encode for WebRTC | ~20ms | eliminated |
-| Jitter buffer | 50–200ms | 0ms |
-| H.264 decode | ~5ms | ~5ms |
-| **Total (software)** | **~85–235ms** | **~15ms** |
+- Repair data is always sent ahead for H.264, so many losses cost no round trip.
+- Frames are paced on the camera's own clock, within a set latency budget.
+- The robot steers the camera's own encoder and switches between its streams.
+- The robot itself checks every pilot's token.
 
-WebCodecs replaces the jitter buffer with a call to `decoder.decode()` — frames are rendered as they arrive (`optimizeForLatency: true`, `hardwareAcceleration: 'no-preference'`). The single encode chain is: publisher H.264 encode → passthrough → WebCodecs decode. Nothing in between.
+The last two do not depend on the transport. Whether the first two give an
+operator a better picture than a good WebRTC build **has not been measured**.
+ADR 0014 proposes that measurement, and WebRTC as a second transport.
 
 ### Transport: Rust core on quinn, WebTransport to the browser
 
@@ -335,33 +344,30 @@ preserves it and its measurements as history. Its FEC coders survive as the
 byte-for-byte conformance oracle (`tools/fec-reference/`, 55 interop vectors
 that the Rust and TypeScript implementations must pass).
 
-**Browser support: Chromium only.** The web pilot SDK supports Chrome, Edge
+**Browser support: Chromium only, so far.** The web pilot SDK supports Chrome, Edge
 and other Chromium browsers on desktop and Android; **Chrome on an Android
 handset is verified working (2026-09-02)**, so a phone operator is a supported
-case, not a theoretical one. **Safari and every browser on iOS are
-unsupported**, and iPhones and iPads cannot run the web pilot at all — App
-Store rules make every iOS browser WebKit, so Chrome for iOS fails identically
-to Safari.
+case, not a theoretical one. **Safari, Firefox
+and every browser on iOS are unsupported.** An iPhone failed to connect in our
+one test (below), and has not been tried since.
 
 One caveat on the supported phone case: only pan and tilt are reachable by
 touch. Zoom is bound to the wheel and `+`/`-`, recentre to `H`, the fine/fast
 modifier to `Shift`, and the HUD to `S` — all keyboard or mouse. A touch
 operator can steer but cannot zoom. Tracked as Milestone B item 16.
 
-The cause is `serverCertificateHashes`, which is Chromium-only (shipped in
-Chrome 100; Firefox in progress with no ETA). Safari is not "not yet" but
-"no": WebKit stated in `w3c/webtransport#623` that it "does not intend to
-implement this", on the grounds that the motivating use case is local
-development and that fingerprint pinning invites the middlebox pattern that
-weakened Web Push; the issue is closed as not planned. Waiting for Safari is
-therefore not a strategy. The robot self-signs
+The feature in question is `serverCertificateHashes`. Chrome has it since version
+100. An earlier version of this section said that Safari never would, because
+WebKit had declined it in `w3c/webtransport#623`. That is out of date: WebKit
+implemented it in October 2025 (bug 300057), and MDN's data lists it in Safari
+26.4 and Firefox 125. Why our iPhone test failed is therefore **not known**, and
+its iOS version was not written down. Neither browser is promised until the pilot
+page has run in it. The robot self-signs
 a short-lived ECDSA P-256 certificate whose SANs are its candidate *IP
 addresses* (`seyd-transport/src/cert.rs`), and the pilot pins it by SHA-256
 fingerprint rather than by name — that is exactly what lets one certificate
 serve every candidate URL, all of which are IP literals. A browser without
-fingerprint pinning has no way to trust it. WebTransport itself reached
-Baseline in March 2026 (Safari 26.4), so the page loads and the API exists;
-only the pinning option is missing.
+fingerprint pinning has no way to trust it.
 
 Verified on 2026-09-02 against the live demo robot: an iPhone on 5G could not
 connect, while a laptop tethered to that same iPhone connected normally over
@@ -387,16 +393,16 @@ Two follow-up ideas were examined on 2026-09-03 and neither displaces that:
   and the certificate verifier we need to override lives in the browser's
   network process, below the WebTransport API and out of the page's reach.
   A WASM *decoder* solves a problem we do not have: Safari 26 has WebCodecs
-  with hardware H.264, and the measured iOS failure was at the WebTransport
+  with hardware H.264, and the observed iOS failure was at the WebTransport
   handshake, with nothing reaching the decoder.
-- **WebRTC data channels are the only in-browser path that fits**, because
+- **WebRTC fits, in the browser**, because
   DTLS authenticates by fingerprint in the SDP — a design that never assumed a
   CA. Unreliable, unordered channels would carry wire v2 unchanged, keeping
   `seyd-fec`, `seyd-qos` and the presentation pacing; the cost is an
   ICE/DTLS/SCTP stack in the robot (`str0m`/`webrtc-rs`), a second offer path
   in signaling, and re-measured MTU and pacing. That is a second transport of
-  roughly `seyd-transport`'s weight and needs its own ADR before any of it is
-  written. It would also bring Firefox, and ICE would likely beat our own
+  roughly `seyd-transport`'s weight. ADR 0014 proposes it, with a video track
+  rather than data channels for the video. It would also bring Firefox, and ICE would likely beat our own
   candidate race at NAT traversal.
 
 ### Reachability: make the agent reachable as a server
@@ -431,7 +437,7 @@ first handshake wins, all losers are closed.
 
 - **The friendly case works as designed.** A robot on an ordinary cone-NAT
   broadband LAN is reachable from anywhere via `srflx` + hole punch — measured
-  from a mobile-network pilot at 17–25 ms median glass-to-glass.
+  from a mobile-network pilot at 17–25 ms median from sending to reassembly.
 - **Chrome's Local Network Access policy** blocks the `host` candidate when a
   page on a public HTTPS origin dials a private IP, until the user grants the
   permission prompt. A same-LAN pilot that declines still connects via the
@@ -445,7 +451,7 @@ first handshake wins, all losers are closed.
   either address family. **Enabling UPnP/NAT-PMP on the router fixes it
   automatically**: Seyd installs its own pinhole and the session goes direct
   (`portmap`) — proven end-to-end over a double-cellular path at 31 ms median
-  glass-to-glass. Failing that: a one-time UDP-4433 forward, a public-IP SIM,
+  from sending to reassembly. Failing that: a one-time UDP-4433 forward, a public-IP SIM,
   or the relay tier.
 - **Starlink** (docs/starlink.md): every tier gets a globally routable IPv6
   /56, but IPv4 is CGNAT (public IPv4 is a Priority/Business add-on) and *no
@@ -468,13 +474,9 @@ surfaced at enrolment and on the fleet page, so a customer learns "p2p: none —
 enable UPnP or forward UDP 4433" before the first pilot ever clicks connect.
 The field diagnosis above was performed by hand exactly this way.
 
-**The alternative considered and deferred:** an unreliable, unordered WebRTC
-DataChannel would deliver real ICE and TURN, and the jitter-buffer and
-transcode objections apply to media tracks, not data channels. The costs are
-SCTP/DTLS overhead, a second transport, and an ICE stack in the agent. The
-native `seyd/2` path offers a cleaner escape for non-browser pilots
-(direction-agnostic QUIC); revisit DataChannel only if field data shows
-browser pilots stuck behind unreachable robots that a pinhole cannot fix.
+**The alternative:** WebRTC would deliver real ICE and TURN. ADR 0014 proposes it
+as a second transport. The native `seyd/2` path is another way out for pilots
+that are not browsers (direction-agnostic QUIC).
 
 #### SRT: Not a primary candidate
 SRT (Secure Reliable Transport, Haivision) is actively maintained (v1.5.6, July 2026; SRT Alliance with AWS, Google, Cloudflare, Microsoft) and excellent for broadcast contribution — but wrong for interactive teleoperation:
@@ -614,7 +616,7 @@ Still open:
 2. **Multi-path / link bonding** — MPQUIC maturity in the Rust stacks; a later-phase differentiator (Voysys and Adamo both lead with bonding).
 3. **Session recording** — synchronized video + sensor + command capture for training data and post-incident review; design the data model early.
 4. **Auth provider** — the OIDC abstraction is decided; the provider (self-hosted Zitadel/Keycloak vs managed EU-hosted) is not. Must be settled before the first external customer signs up.
-5. **iOS in a browser** — settled negatively for now: WebKit has declined `serverCertificateHashes`, so the answer is the Milestone C native SDK. Reopen only on customer demand, and then choose between WebRTC data channels (works for every robot, costs a second transport) and CA-signed certs. Note the CA variant we have *not* evaluated: Let's Encrypt now issues certificates for IP addresses (GA 2026-01, IPv4 + IPv6, 160-hour `shortlived` profile only), which would keep candidate URLs as IP literals and avoid the DNS objections above. Its limits are the robots we most need: validation requires the address to be publicly reachable, private LAN candidates are not issuable, and every network move needs a re-issue inside a six-day window.
+5. **iOS in a browser** — open again (2026-12-30): Safari 26.4 is listed as supporting `serverCertificateHashes`, so test the pilot page there first. WebRTC (ADR 0014) would also bring it. CA-signed certificates stay unattractive: they need robots that are publicly reachable at a stable address.
 6. **Fast relay design** — the WebSocket relay of ADR 0010 exists and is the last resort; a QUIC-forwarding relay with a public address (a browser WebTransport client cannot use TURN proper) is what would make relayed sessions fast; geographic placement; pricing (see 1).
 
 ---
@@ -635,7 +637,7 @@ records it and its still-valid measurements.
   `seydd` (TOML daemon; RTSP via retina and an in-house RFC 6184 RTP
   depacketizer; UDP sensor/command channels; publisher-control interface).
 - Web pilot SDK: `@seyd/core` (worker-hosted engine, candidate race,
-  per-block FEC recovery, adaptive close-out, clock-synced glass-to-glass,
+  per-block FEC recovery, adaptive close-out, clock-synced network delay,
   duplicate-session guards), `@seyd/web` custom elements with role badge and
   per-class connect-error guidance, `web/demo` pilot page with PTZ controls.
 - Cloud (`cloud/api` in the private `seyd-cloud` repository, signal v2) on Cloud Run `europe-west1`, project

@@ -7,7 +7,8 @@ reasoning survives.
 ## Where we actually stand
 
 Field run A (2026-08-30, pilot on an iPhone hotspot, robot on the office LAN):
-**p50 17 ms, p95 101 ms**, 25 fps at ~1.7 Mbps, 0.0 % true chunk loss.
+**p50 17 ms, p95 101 ms from sending to reassembly**, 25 fps at ~1.7 Mbps, 0.0 %
+true chunk loss. That is not glass-to-glass (`docs/latency-sources.md`).
 
 The published bar, from the September 2026 survey:
 
@@ -17,9 +18,14 @@ The published bar, from the September 2026 survey:
 | Voysys | < 45 ms over cellular | Vendor claim |
 | DriveU | 100 ms stated as the *requirement* | Vendor blog, 2021 |
 
-**Our median already beats every published figure. The entire gap is the
-tail**, and PLAN.md already named the cause: 30–60 KB IDRs serialising over a
-~2 Mbps uplink. Aim at ~50 ms p95, not ~150 ms.
+**These figures cannot be compared with ours.** An earlier version of this page
+said that our median beats them all. Theirs run from camera to screen and ours
+from sending to reassembly. Our camera-to-screen delay has not been measured, and
+`docs/latency-sources.md` §9 estimates 150–250 ms.
+
+Within what we do measure, the tail is the problem, and PLAN.md already named the
+cause: 30–60 KB IDRs serialising over a ~2 Mbps uplink. Aim at ~50 ms p95, not
+~150 ms.
 
 Worth knowing: Voysys — ten years old, profitable — runs H.265 with **periodic
 intra refresh**, a proprietary UDP protocol explicitly not WebRTC, cloud for
