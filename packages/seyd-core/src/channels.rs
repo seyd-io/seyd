@@ -10,8 +10,29 @@ pub enum ChannelKind {
     Command,
 }
 
-/// A declared channel; serialises to the `{id, kind, name, codec, fps}` shape
-/// used by `welcome` and `announce`, plus `layers` where the publisher offers
+/// How a sensor or command channel delivers its messages (ADR 0013). Video has
+/// its own rules and ignores this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Delivery {
+    /// The newest message is the one that matters: a lost one is not sent
+    /// again and never delays the next. For joysticks, positions, scans.
+    #[default]
+    Latest,
+    /// Each message arrives, once and in order, while the session lives. For
+    /// mode switches, photo triggers, log lines. **Never for motion**: after a
+    /// stall the commands would arrive late and all at once.
+    Every,
+}
+
+/// The size limit of a message on a channel that sets none.
+pub const DEFAULT_MAX_MESSAGE_BYTES: u32 = 1024 * 1024;
+
+/// The largest `max_message_bytes` a channel may set.
+pub const LARGEST_MAX_MESSAGE_BYTES: u32 = 16 * 1024 * 1024;
+
+/// A declared channel; serialises to the `{id, kind, name, codec, fps,
+/// delivery}` shape used by `welcome` and `announce`, plus `layers` where the publisher offers
 /// more than one encoding of the same picture (ADR 0008).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelSpec {
@@ -36,4 +57,27 @@ pub struct ChannelSpec {
     /// bitrate the encoder cannot produce. Local to the agent: not announced.
     #[serde(default, skip_serializing)]
     pub max_bitrate_kbps: u32,
+    /// Whether the newest message is enough or each one must arrive. Sensor
+    /// and command channels only.
+    #[serde(default)]
+    pub delivery: Delivery,
+    /// The largest message the channel carries, in bytes; 0 means
+    /// [`DEFAULT_MAX_MESSAGE_BYTES`]. Larger ones are refused at the sender and
+    /// by the receiver. Capped at [`LARGEST_MAX_MESSAGE_BYTES`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub max_message_bytes: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+impl ChannelSpec {
+    /// The size limit in force, with the default and the cap applied.
+    pub fn message_limit(&self) -> usize {
+        match self.max_message_bytes {
+            0 => DEFAULT_MAX_MESSAGE_BYTES as usize,
+            n => n.min(LARGEST_MAX_MESSAGE_BYTES) as usize,
+        }
+    }
 }

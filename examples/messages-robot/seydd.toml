@@ -1,0 +1,42 @@
+# Copyright 2026 Anton Gravestam
+# SPDX-License-Identifier: Apache-2.0
+#
+# Four message channels: two where the newest counts, two where each must arrive.
+# Try them without a robot (macOS and Linux):
+#   nc -ul 5011                                  # watch the mode commands
+#   echo -n '{"text":"hello"}' | nc -u -w1 127.0.0.1 5003   # send a log line
+
+[agent]
+robot_id        = "my-robot"
+signal_url      = "wss://seyd-signal-flj7s44j4a-ew.a.run.app/ws"
+credential_path = "./robot.key"
+
+# Sent many times a second: a lost one is replaced by the next.
+[[channel]]
+kind  = "sensor"
+name  = "position"
+input = "udp://127.0.0.1:5002"
+
+# Said once: every line arrives, in order.
+[[channel]]
+kind     = "sensor"
+name     = "log"
+input    = "udp://127.0.0.1:5003"
+delivery = "every"
+
+# Motion is always "latest", the default. Late steering is wrong steering.
+[[channel]]
+kind   = "command"
+name   = "drive"
+output = "udp://127.0.0.1:5010"
+
+# Said once: a lost "dock" or "take photo" would be a silent failure.
+[[channel]]
+kind              = "command"
+name              = "mode"
+output            = "udp://127.0.0.1:5011"
+delivery          = "every"
+max_message_bytes = 4096
+
+[publisher_control]
+udp = "127.0.0.1:5004"   # `session` and `message-gap` events

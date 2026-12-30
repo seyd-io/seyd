@@ -7,17 +7,17 @@ the semantics on top of it.
 
 `channel_id` 0 is reserved (control stream only, never appears in datagrams).
 Application channels are 1..255, declared by the agent in `welcome` and
-`announce` as `{id, kind, name, codec, fps}`. Kinds:
+`announce` as `{id, kind, name, codec, fps, delivery, max_message_bytes}`; the
+last is left out when it is the default, 1 MiB. Kinds:
 
 | kind | direction | carrier | notes |
 |---|---|---|---|
 | `video` | agent → pilot | datagrams, FEC blocks | payload = H.264 Annex B NAL units |
-| `sensor` | agent → pilot | datagrams, `n=1,k=0` per message | one message per datagram, `frame_id` = per-channel sequence |
-| `command` | pilot → agent | datagrams, `n=1,k=0` per message | same framing; pilot fills `send_ts` |
+| `sensor` | agent → pilot | `latest`: datagrams, `n=1,k=0` per message; `every`: a stream | in a datagram, `frame_id` = per-channel sequence |
+| `command` | pilot → agent | as `sensor` | same framing; pilot fills `send_ts` |
 
-Messages carried on one-way streams (larger than a datagram, or that must
-arrive) are ADR 0013. The transport can carry the streams; no channel uses them
-yet.
+`delivery` is `latest` or `every` (ADR 0013) and is meaningful for `sensor` and
+`command` only. A channel without it comes from an older agent and is `latest`.
 
 ## Video frames and FEC blocks
 
@@ -62,3 +62,38 @@ chunk_len = payload length, block_idx = 0, END_OF_FRAME set`. Receivers treat
 `frame_id` as a sequence number and may drop stale (older than newest) messages
 for `latest-wins` channels. Payload encoding is the channel's `codec`
 (`json` for this milestone).
+
+A message that does not fit in one datagram on a `latest` channel is refused by
+the sender.
+
+## Messages on streams
+
+An `every` channel uses one long-lived one-way stream per direction and
+session, opened by the sender with its first message: a WebTransport
+unidirectional stream, or relay frames of kind 3 (`signal-v2.md`). The stream
+begins with two bytes, `version = 1` and `channel_id`, then messages back to
+back:
+
+```
+bytes 0-3    seq        u32 BE   per channel, direction and session; from 1
+bytes 4-7    send_ts    u32 BE   the sender's clock, low 32 bits of µs
+bytes 8-11   length     u32 BE   at most the channel's max_message_bytes
+bytes 12+    payload
+```
+
+* The pilot says that it reads streams with `"streams": 1` in `hello`. To one
+  that did not, the agent sends `every` messages as datagrams, and refuses what
+  does not fit.
+* The pilot opens a stream only for a command channel announced as `every`, and
+  the agent reads streams only from the driver.
+* A receiver checks `length` before it allocates anything, and ends the stream
+  if it is over the limit.
+* `seq` at or before the last one delivered is dropped. A jump means the
+  messages between will never come; the receiver reports a gap of that size.
+* A sender whose queue is full or whose stream was ended resets it and goes on
+  with a new one, without reusing numbers. Nothing is carried over to the next
+  session.
+* The agent holds back `every` sensor messages of a pilot that is too slow in a
+  queue of 4 MiB, or two of the largest messages if that is more, and discards
+  it whole when it is full.
+* These messages are not in `chunks_sent`, which measures datagram loss.

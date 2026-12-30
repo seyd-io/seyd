@@ -369,7 +369,12 @@ enum seyd_status seyd_push_frame_layer(struct seyd_agent *agent,
                                        uint64_t capture_ts_us);
 
 /**
- * Send a message on a sensor channel. Never blocks.
+ * Send a message on a sensor channel to every connected pilot. Never blocks.
+ *
+ * The message must fit in one datagram, about 1 kB; a larger one is dropped
+ * with a warning in the log. A lost message is not sent again: the next one
+ * replaces it. Channels where every message must arrive (ADR 0013) cannot be
+ * declared from C yet.
  *
  * # Safety
  * `data` must point to `len` readable bytes.

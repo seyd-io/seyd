@@ -15,7 +15,7 @@
 //! [`Agent::push_video`], handing it the access units your encoder already
 //! produces; Seyd never decodes or re-encodes.
 
-use seyd_core::{Agent, AgentConfig, AgentEvent, ChannelKind, ChannelSpec};
+use seyd_core::{Agent, AgentConfig, AgentEvent, ChannelKind, ChannelSpec, Delivery};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -37,6 +37,9 @@ async fn main() -> anyhow::Result<()> {
         fps: 0,
         layers: Vec::new(),
         max_bitrate_kbps: 0,
+        // The newest message is enough; `Every` is for what must arrive.
+        delivery: Delivery::Latest,
+        max_message_bytes: 0, // the default, 1 MiB
     };
     let drive = ChannelSpec {
         id: 2,
@@ -46,6 +49,9 @@ async fn main() -> anyhow::Result<()> {
         fps: 0,
         layers: Vec::new(),
         max_bitrate_kbps: 0,
+        // Motion is always `Latest`: a late steering command is a wrong one.
+        delivery: Delivery::Latest,
+        max_message_bytes: 0,
     };
 
     // Everything not set here keeps the same default as `seydd.toml`.
@@ -75,7 +81,9 @@ async fn main() -> anyhow::Result<()> {
                 .map(|d| d.as_micros() as u64)
                 .unwrap_or(0);
             let msg = serde_json::json!({ "seq": seq, "t_us": t_us });
-            sensor.push_message(telemetry.id, msg.to_string().as_bytes());
+            if let Err(e) = sensor.push_message(telemetry.id, msg.to_string().as_bytes()) {
+                eprintln!("{e}"); // too large for the channel
+            }
             seq += 1;
             tokio::time::sleep(Duration::from_secs(1)).await;
         }

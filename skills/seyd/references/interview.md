@@ -70,13 +70,18 @@ whose answer you already have and explain the ones the user finds odd.
     *Keep it.* The pilot receives the bytes; JSON is parsed for you,
     anything else arrives raw.
 
+    *Also ask which of them are said once* (a log line, an alarm) rather than
+    repeated: those channels get `delivery = "every"`. The daemon and the Rust
+    crate can set it; the C and Python SDKs cannot yet.
+
 ## D. Commands (pilot → robot) and safety
 
 13. **What does the operator control, and what does a command look like?**
     Velocities (preferred: a lost stop costs one expiry window), setpoints,
     discrete actions. One channel per control scheme (`drive`, `ptz`,
     `flight`, `arm`).
-    *Decides the command channels* and the pilot's controls.
+    *Decides the command channels* and the pilot's controls. Discrete actions
+    go on a channel of their own with `delivery = "every"`; motion never does.
 14. **What must happen when the driver vanishes?** Stop, park, hover, land,
     return home, hold the last command for N ms then zero.
     *Decides the session-end handler and the command hold.* Seyd fires

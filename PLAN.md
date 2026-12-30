@@ -157,7 +157,7 @@ seyd_status seyd_set_qos_profile(seyd_agent*, const char*);   seyd_status seyd_s
 ```ts
 const s = new SeydSession({ signalUrl, token });
 s.on('frame', ({channel, frame}) => …);     // or let <seyd-video> render it
-s.send('drive', payload, { reliable: false });
+s.send('drive', payload);   // the robot declares how the channel delivers (ADR 0013)
 await s.connect('robot-42');
 ```
 `@seyd/web`: `<seyd-video>`, `<seyd-hud>`, `<seyd-connect-error>` (Shadow DOM custom elements). `@seyd/react`: `<SeydVideo/>`, `useSeydSession()`, `useSeydStats()`. The public demo page is the first consumer.
@@ -475,11 +475,13 @@ messages can be larger than a packet, and nobody gets a "fast start" that
 begins with compiling Rust.
 
 31. **Messages of any size, and messages that must arrive.** A sensor or
-    command message has to fit one datagram, and the `reliable` option is
-    accepted but has no effect. Split and reassemble larger messages, and
+    command message has to fit one datagram, and there was no way to
+    say that it must arrive. Split and reassemble larger messages, and
     carry must-arrive messages on a QUIC stream of their own so they never
     hold up video. Wire format, so ADR first: **ADR 0013, accepted
-    2026-12-30**. *Done when* a 1 MB map and a
+    2026-12-30**. Built so far: must-arrive (`every`) channels both ways, from
+    `seydd` and Rust to the browser. Left: large `latest` messages, a budget
+    beside video, `retain`, `max_age_ms`, C and Python. *Done when* a 1 MB map and a
     must-arrive mode switch both cross a 5 % loss link while a video stream's
     frame interval stays unchanged, from every SDK.
 32. **Install in one line.** Pulls the packaging half of item 17 forward:

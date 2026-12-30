@@ -19,13 +19,19 @@ import { RaceError, p2pDeadlineMs, raceCandidates } from './race.js';
 import { StatsTracker } from './stats.js';
 import { RelayTransport, Transport, WebTransportTransport } from './transport.js';
 import { ChannelInfo, LinkQuality, Offer, P2pFailure, PilotStats, QosInfo } from './types.js';
-import { encodeMessage, parseChunk } from './wire.js';
+import { messageLimit, Outbox, readMessages } from './messages.js';
+import { encodeMessage, HEADER_LEN, parseChunk } from './wire.js';
 
 export type EngineEvent =
   | { t: 'state'; state: 'connecting' | 'connected' | 'p2p-failed' | 'closed'; detail?: string }
   | { t: 'welcome'; sessionId: string; role: 'driver' | 'observer'; channels: ChannelInfo[]; qos: QosInfo; pathLabel: string; transport: 'p2p' | 'relay' }
   | { t: 'relaying'; failure: P2pFailure }
   | { t: 'sensor'; channelId: number; seq: number; raw: Uint8Array; sendTs: number }
+  | { t: 'message-gap'; channelId: number; missed: number; reason: 'skipped' | 'not-sent' }
+  /** Bytes of an `every` channel's queue that were sent or given up. */
+  | { t: 'message-settled'; channelId: number; bytes: number }
+  /** The largest message that fits in a datagram now. */
+  | { t: 'datagram-limit'; bytes: number }
   | { t: 'frame'; channelId: number; frame: VideoFrame }
   | { t: 'video-size'; width: number; height: number }
   | { t: 'stats'; stats: PilotStats }
@@ -89,6 +95,11 @@ export class Engine {
   private ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
   private timers: ReturnType<typeof setInterval>[] = [];
   private seqs = new Map<number, number>();
+  /** Commands on `every` channels, and the last sensor message seen on each; both belong to one session. */
+  private outboxes = new Map<number, Outbox>();
+  private lastSeq = new Map<number, number>();
+  private datagramLimit = 0;
+  private welcomed: () => void = () => {};
   private closed = false;
   private offer: Offer | null = null;
   // Synthetic loss injection: xorshift so runs are reproducible.
@@ -168,16 +179,19 @@ export class Engine {
   private async attach(t: Transport): Promise<void> {
     this.transport = t;
     this.pathLabel = t.label;
+    this.lastSeq.clear();
+    this.datagramLimit = 0;
     void this.datagramLoop(t);
+    void this.streamLoop(t, new Promise<void>((r) => { this.welcomed = r; }));
 
     this.control = new ControlStream((m) => this.onControl(m), () => this.onTransportClosed('control stream closed'));
     try { await this.control.open(t); } catch (e) { this.sink({ t: 'error', message: `control stream: ${(e as Error).message}`, fatal: true }); return; }
     void t.closed.then((reason) => { if (this.transport === t) this.onTransportClosed(reason); });
 
     // Pilot speaks first — the agent learns the stream id from this line.
-    this.control.send({ type: 'hello', proto: 2, session_id: this.sessionId, client: { kind: 'browser', name: this.o.clientName ?? '@seyd/core', version: '0.1.0' }, token: this.o.token });
+    this.control.send({ type: 'hello', proto: 2, session_id: this.sessionId, client: { kind: 'browser', name: this.o.clientName ?? '@seyd/core', version: '0.1.0' }, token: this.o.token, streams: 1 });
     this.timers.push(setInterval(() => this.control?.send({ type: 'ping', t1: nowUs() }), 1000));
-    this.timers.push(setInterval(() => this.emitStats(), 500));
+    this.timers.push(setInterval(() => { this.emitDatagramLimit(); this.emitStats(); }, 500));
     this.timers.push(setInterval(() => this.sendPilotStats(), 1000));
   }
 
@@ -205,6 +219,8 @@ export class Engine {
     this.control = null;
     const t = this.transport;
     this.transport = null;
+    for (const o of this.outboxes.values()) o.stop();
+    this.outboxes.clear();
     t?.close();
     for (const r of this.reassemblers.values()) r.reset();
     this.presenter.reset();
@@ -235,6 +251,8 @@ export class Engine {
         this.channels = (m.channels as ChannelInfo[]) ?? this.channels;
         this.qos = (m.qos as QosInfo) ?? null;
         this.setupChannels();
+        this.emitDatagramLimit();
+        this.welcomed();
         this.sink({ t: 'welcome', sessionId: String(m.session_id), role: (m.role as 'driver' | 'observer') ?? 'observer', channels: this.channels, qos: this.qos!, pathLabel: this.pathLabel ?? '', transport: this.transport?.kind ?? 'p2p' });
         this.sink({ t: 'state', state: 'connected' });
         if (this.o.qosProfile && this.qos && this.o.qosProfile !== this.qos.profile) this.setQos(this.o.qosProfile);
@@ -372,6 +390,40 @@ export class Engine {
     try { reader.releaseLock(); } catch { /* ignore */ }
   }
 
+  /** Messages on `every` channels. They wait for `welcome`, which says what the channels are. */
+  private async streamLoop(t: Transport, welcomed: Promise<void>): Promise<void> {
+    const reader = t.streams.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done || this.transport !== t) break;
+        void welcomed.then(() => readMessages(
+          value,
+          (id) => {
+            const ch = this.transport === t && this.channels.find((c) => c.id === id && c.kind === 'sensor' && c.delivery === 'every');
+            return ch ? messageLimit(ch) : null;
+          },
+          (id, m) => {
+            if (this.transport !== t) return;
+            const last = this.lastSeq.get(id) ?? 0;
+            if (m.seq <= last) return;
+            this.lastSeq.set(id, m.seq);
+            if (m.seq > last + 1) this.sink({ t: 'message-gap', channelId: id, missed: m.seq - last - 1, reason: 'skipped' });
+            this.stats.bytesRx += m.payload.length;
+            this.sink({ t: 'sensor', channelId: id, seq: m.seq, raw: m.payload, sendTs: m.sendTs }, [m.payload.buffer as ArrayBuffer]);
+          },
+        ));
+      }
+    } catch { /* transport closed; t.closed handles it */ }
+  }
+
+  private emitDatagramLimit(): void {
+    const bytes = Math.max(0, (this.transport?.maxDatagramSize ?? 0) - HEADER_LEN);
+    if (bytes === this.datagramLimit) return;
+    this.datagramLimit = bytes;
+    this.sink({ t: 'datagram-limit', bytes });
+  }
+
   private onDatagram(u8: Uint8Array): void {
     this.stats.chunksRx++;
     this.stats.bytesRx += u8.byteLength;
@@ -440,11 +492,33 @@ export class Engine {
     }
   }
 
+  /**
+   * Send a message on a command channel, the way the channel delivers.
+   * `SeydSession.send` decides beforehand whether it can go.
+   */
   send(channelId: number, payload: Uint8Array): boolean {
-    if (!this.transport) return false;
+    const every = this.channels.find((c) => c.id === channelId)?.delivery === 'every';
+    const t = this.transport;
+    if (!t) {
+      if (every) this.sink({ t: 'message-gap', channelId, missed: 1, reason: 'not-sent' });
+      return false;
+    }
+    if (every) {
+      let o = this.outboxes.get(channelId);
+      if (!o) {
+        o = new Outbox(channelId, () => t.openStream(), {
+          now: nowUs,
+          onSettled: (bytes) => this.sink({ t: 'message-settled', channelId, bytes }),
+          onLost: (missed) => this.sink({ t: 'message-gap', channelId, missed, reason: 'not-sent' }),
+        });
+        this.outboxes.set(channelId, o);
+      }
+      o.push(payload);
+      return true;
+    }
     const seq = (this.seqs.get(channelId) ?? 0) + 1;
     this.seqs.set(channelId, seq);
-    this.transport.sendDatagram(encodeMessage(channelId, seq, payload, nowUs()));
+    t.sendDatagram(encodeMessage(channelId, seq, payload, nowUs()));
     return true;
   }
 

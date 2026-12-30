@@ -7,8 +7,8 @@ first inbound line, and nothing it writes before then is delivered.
 
 | direction | type | fields |
 |---|---|---|
-| P→A | `hello` | `proto: 2`, `session_id` (from the signal `offer`), `client: {kind: "browser"\|"native", name, version}`, `token` (the session token; optional only when the robot allows anonymous pilots) |
-| A→P | `welcome` | `session_id`, `role: "driver"\|"observer"`, `channels: [{id, kind, name, codec, fps}]`, `qos: {profile, deadline_delta_ms, deadline_key_ms, presentation_delay_ms, on_loss}`, `t_agent_us` |
+| P→A | `hello` | `proto: 2`, `session_id` (from the signal `offer`), `client: {kind: "browser"\|"native", name, version}`, `token` (the session token; optional only when the robot allows anonymous pilots), `streams` (`1`: the pilot reads message streams, `chunks.md`; absent from older pilots) |
+| A→P | `welcome` | `session_id`, `role: "driver"\|"observer"`, `channels: [{id, kind, name, codec, fps, delivery, max_message_bytes}]` (`chunks.md`), `qos: {profile, deadline_delta_ms, deadline_key_ms, presentation_delay_ms, on_loss}`, `t_agent_us` |
 | A→P | `denied` | `reason` — then the agent closes the session. `unknown-session` (not announced by the cloud, expired, used or revoked), `token-required`, `token-rejected` (bad signature, another robot, no known scope), `token-expired`, `token-unverifiable` (the robot could not fetch the cloud's key), `robot-busy`, `unsupported proto` |
 | P→A | `ping` | `t1` (pilot µs) |
 | A→P | `pong` | `t1`, `t2` (agent µs at receipt) |
@@ -27,7 +27,7 @@ announced and what the token's scope allows. A connection that says no `hello`
 within 5 s, or sends a line over 64 KB, is closed.
 
 Anything unknown is ignored and counted. Commands and sensors do **not** travel
-here — they are datagrams (`chunks.md`).
+here — they are datagrams, or streams of their own (`chunks.md`).
 
 Clock offset: `offset = t2 - (t1 + rtt/2)` using the pilot's local send/receive
 times; glass-to-glass = `t_decoded_pilot - (send_ts_agent + offset)` where

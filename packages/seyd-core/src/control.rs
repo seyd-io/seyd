@@ -17,6 +17,10 @@ pub enum FromPilot {
         client: serde_json::Value,
         #[serde(default)]
         token: Option<String>,
+        /// The version of message streams the pilot can read (ADR 0013); 0 or
+        /// absent from one that knows only datagrams.
+        #[serde(default)]
+        streams: u8,
     },
     Ping {
         t1: u64,

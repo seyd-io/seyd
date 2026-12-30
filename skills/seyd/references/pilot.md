@@ -106,6 +106,7 @@ Events (`session.on(type, handler)` returns an unsubscribe):
 | `p2p-failed` | `{ reason, natReport, candidates, detail? }` | No session; `reason` is one of `no-candidates`, `all-candidates-timeout`, `cert-mismatch`, `token-rejected`, `pilot-udp-blocked`, `robot-offline`, `handshake-timeout`, `relay-unavailable` |
 | `frame` | `{ channel, frame }` | Only with `emitFrames`; already paced; close the frame |
 | `sensor` | `{ channel, seq, data, raw, sendTs }` | `data` is parsed JSON for codec `json` (`null` if unparsable); `raw` always |
+| `message-gap` | `{ channel, missed, reason }` | An `every` channel lost messages for good. `skipped`: sensor messages, this pilot was too slow. `not-sent`: your commands, the link died first; tell the operator, never resend by yourself |
 | `link` | `{ state, rttMs, offsetUs, lossPct, degradedPicture }` | `good` / `degraded` (loss ≥ 1 %) / `poor` (≥ 5 %, or a lost keyframe) / `lost` |
 | `stats` | `PilotStats` | Every 500 ms; `transport` is `'p2p'` or `'relay'` |
 | `error` | `{ message, fatal }` | Decoder errors are non-fatal; control stream, denial, token refusal are fatal |
@@ -113,8 +114,10 @@ Events (`session.on(type, handler)` returns an unsubscribe):
 
 Methods: `send(channel, payload)` (object → JSON, string → UTF-8,
 `Uint8Array` as is; returns `false` and sends nothing unless `connected` and
-the robot declared that command channel; observers' commands are dropped by
-the robot), `hasCommandChannel(name)` (hide controls that would do nothing),
+the robot declared that command channel, or when the message is too large:
+about 1 kB on a `latest` channel, `max_message_bytes` on an `every` one, where
+also a full queue and an observer give `false`; observers' other commands are
+dropped by the robot). Always check the result of a one-off command, `hasCommandChannel(name)` (hide controls that would do nothing),
 `setQos(profile)`, `requestKeyframe()` (rarely needed; the engine does it on
 unrepairable loss), `close()` (releases the driver slot; call it
 when your UI is done with the session. Leaving the page needs no code: the SDK
@@ -133,6 +136,15 @@ the repeats stop. One control scheme per command channel the robot declares
 (`web/demo/src/ptz.ts`, `flight.ts`, `gamepad.ts` are the demo's). Enable
 controls on `welcome` for the driver only, and disable them on any state but
 `connected`.
+
+## One-off commands
+
+A mode switch, "take photo" or "dock" is said once, so a lost one is a silent
+failure. Have the robot declare that channel `delivery = "every"` (the pilot
+cannot choose; it reads `delivery` in `session.channels`). Check what `send`
+returns, handle `message-gap`, and show the state the robot reports on a sensor
+channel, not the button that was pressed: arriving is not acting. The pattern
+is `sdks/js/core/examples/mode-switch.ts`. Never do this with motion.
 
 ## Session tokens on the page
 

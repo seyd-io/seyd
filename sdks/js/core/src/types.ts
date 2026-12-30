@@ -8,7 +8,19 @@ export interface ChannelInfo {
   name: string;
   codec: string;      // video: 'avc1.42001f'; sensors/commands: 'json' | 'octet-stream'
   fps?: number;
+  /**
+   * How the channel delivers its messages (ADR 0013). `latest`: the newest
+   * counts, a lost one is not sent again. `every`: each one arrives, once and
+   * in order, while the session lives. Absent from a robot older than ADR 0013,
+   * which only knows `latest`.
+   */
+  delivery?: Delivery;
+  /** The largest message the channel carries, in bytes; absent means 1 MiB. */
+  max_message_bytes?: number;
 }
+
+/** How a sensor or command channel delivers; set by the robot. See `ChannelInfo.delivery`. */
+export type Delivery = 'latest' | 'every';
 
 export interface QosInfo {
   profile: string;
@@ -145,8 +157,22 @@ export interface VideoFrameEvent {
   frame: VideoFrame;
 }
 
+/** Messages on an `every` channel are missing and will not come (ADR 0013). */
+export interface MessageGapEvent {
+  channel: ChannelInfo;
+  /** How many. */
+  missed: number;
+  /**
+   * `skipped`: the robot discarded sensor messages this pilot was too slow to
+   * take. `not-sent`: commands given to `send` had not left the browser when
+   * the session, or the stream they were on, ended. They are not sent later.
+   */
+  reason: 'skipped' | 'not-sent';
+}
+
 export interface SensorEvent {
   channel: ChannelInfo;
+  /** Counts up per channel: 16 bits on a `latest` channel, 32 bits and from 1 in each session on an `every` one. */
   seq: number;
   data: unknown;          // parsed JSON for codec 'json'
   raw: Uint8Array;
@@ -164,6 +190,8 @@ export interface SessionEvents {
   relay: { failure: P2pFailure };
   frame: VideoFrameEvent;
   sensor: SensorEvent;
+  /** Messages on an `every` channel are missing: sensor messages the robot gave up on, or your own commands. */
+  'message-gap': MessageGapEvent;
   link: LinkQuality;
   stats: PilotStats;
   error: { message: string; fatal: boolean };

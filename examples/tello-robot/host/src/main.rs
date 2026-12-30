@@ -261,6 +261,8 @@ async fn main() -> anyhow::Result<()> {
             fps: 30,
             layers: Vec::new(),
             max_bitrate_kbps: 4000, // the drone's level 5 (ADR 0011)
+            delivery: Default::default(),
+            max_message_bytes: 0,
         },
         ChannelSpec {
             id: 2,
@@ -270,6 +272,8 @@ async fn main() -> anyhow::Result<()> {
             fps: 0,
             layers: Vec::new(),
             max_bitrate_kbps: 0,
+            delivery: Default::default(),
+            max_message_bytes: 0,
         },
         ChannelSpec {
             id: 3,
@@ -279,6 +283,8 @@ async fn main() -> anyhow::Result<()> {
             fps: 0,
             layers: Vec::new(),
             max_bitrate_kbps: 0,
+            delivery: Default::default(),
+            max_message_bytes: 0,
         },
     ];
     let (agent, mut events) = Agent::start(AgentConfig {
@@ -689,7 +695,7 @@ async fn main() -> anyhow::Result<()> {
                 if safety {
                     drone.request_keyframe("safety net");
                 }
-                agent.push_message(2, msg.to_string().as_bytes());
+                let _ = agent.push_message(2, msg.to_string().as_bytes());
                 if now - last_log >= Duration::from_secs(30) {
                     last_log = now;
                     let s = st.lock().unwrap();
@@ -785,7 +791,7 @@ async fn main() -> anyhow::Result<()> {
                             s.sticks_until = Some(Instant::now() + Duration::from_millis(args.hold_ms));
                         }
                     }
-                    AgentEvent::Command { .. } => {}
+                    AgentEvent::Command { .. } | AgentEvent::MessageGap { .. } => {}
                     AgentEvent::RecoveryRequest { kind, reason, .. } => drone.request_keyframe(&format!("seydd {kind}/{reason}")),
                     AgentEvent::RequestedConfig(cfg) => {
                         tracing::info!(kbps = cfg["maxBitrateKbps"].as_f64(), gop_ms = cfg["maxGopMs"].as_u64(), reason = cfg["reason"].as_str(), "video-config");

@@ -33,6 +33,8 @@ kind   = "command"
 name   = "ptz"
 output = "udp://127.0.0.1:5004"
 codec  = "json"
+# delivery = "every"                            # each message arrives, in order; the default is "latest"
+# max_message_bytes = 4096                       # larger ones are refused; 65507 unless set
 
 [publisher_control]
 udp = "127.0.0.1:5003"
@@ -154,6 +156,20 @@ observers are dropped. The daemon prepends nothing.
 **Sensor input** (`kind="sensor" input=`): each UDP datagram received becomes
 one sensor message to every connected pilot.
 
+**Delivery** (ADR 0013). `delivery = "every"` on a sensor or command channel
+makes each message arrive, once and in order, while the session lives;
+`"latest"`, the default, does not send a lost message again. Never use `every`
+for motion. `max_message_bytes` is at most 65507, one UDP datagram; the pilot is
+told the limit and refuses a larger command. A sensor message over the limit,
+or over one QUIC datagram (about 1 kB) on a `latest` channel, is dropped and
+the first one is logged.
+
+`message-gap` on the publisher-control port says that messages on an `every`
+channel are missing and will not come. `skipped`: commands the pilot gave up on.
+`overflow`: a pilot was too slow and its queue of sensor messages was discarded;
+other pilots are not affected. `session-ended`: a session ended with sensor
+messages still waiting.
+
 **Publisher control** (`[publisher_control] udp=`): best-effort JSON, one
 object per datagram, fire-and-forget:
 
@@ -167,6 +183,7 @@ object per datagram, fire-and-forget:
 {"type": "recovery-request", "channel": 1, "kind": "idr", "reason": "pilot-loss"}
 {"type": "layer", "channel": 1, "layer": 0, "name": "low", "reason": "down"}
 {"type": "session", "state": "started"|"ended", "session_id": "…", "role": "driver"|"observer", "sessions": 1}
+{"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"}
 ```
 
 `video-config` is sent once at start (`reason: "profile"`), whenever the QoS

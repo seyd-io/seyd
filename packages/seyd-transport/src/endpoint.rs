@@ -92,6 +92,10 @@ fn make_server_config(cert: &Cert, cfg: &TransportConfig) -> anyhow::Result<quin
         .datagram_receive_buffer_size(Some(cfg.datagram_receive_buffer))
         .initial_mtu(cfg.initial_mtu)
         .mtu_discovery_config(Some(quinn::MtuDiscoveryConfig::default()))
+        // Stream bytes sent and not yet acknowledged. quinn's default is 10 MB,
+        // which would hide a queue of messages below the one the engine bounds
+        // and reports on. 512 KB is 40 Mbps at 100 ms round trip.
+        .send_window(512 * 1024)
         // Datagrams carry media. Bidi is only the control stream; uni is the
         // pilot's messages (ADR 0013), three of them taken by HTTP/3 itself.
         .max_concurrent_bidi_streams(16u32.into())

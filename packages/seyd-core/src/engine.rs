@@ -6,8 +6,9 @@
 //! and messages in and consumes `Event`s out.
 
 use crate::auth::TokenVerifier;
-use crate::channels::{ChannelKind, ChannelSpec};
+use crate::channels::{ChannelKind, ChannelSpec, Delivery};
 use crate::control::{encode_line, FromPilot, ToPilot};
+use crate::messages::{self, GapReason, LastSeen, MessageError, Outbox};
 use crate::packer::{self, FrameParams};
 use bytes::Bytes;
 use seyd_qos::abr::{AbrController, Sample as AbrSample};
@@ -52,6 +53,15 @@ pub enum Event {
     Command {
         channel: u8,
         payload: Bytes,
+    },
+    /// Messages on an `every` channel are missing and will not come (ADR 0013):
+    /// commands the pilot gave up on, or sensor messages one pilot did not get.
+    /// `signal_id` names the session.
+    MessageGap {
+        signal_id: String,
+        channel: u8,
+        missed: u32,
+        reason: GapReason,
     },
     /// Seyd's request to the publisher (`video-config`).
     RequestedConfig(serde_json::Value),
@@ -130,6 +140,8 @@ struct SessionState {
     /// Since when this session's backlog has been continuously over the
     /// threshold; `None` while it is under. See `backlog_sustained`.
     backlog_since: Mutex<Option<Instant>>,
+    /// The `every` sensor channels, for a pilot that can read streams.
+    outboxes: HashMap<u8, Outbox>,
 }
 
 #[derive(Default)]
@@ -763,26 +775,160 @@ impl Engine {
         self.inner.slot_notify.notify_one();
     }
 
-    /// Send one sensor message to every session.
-    pub fn push_message(&self, channel: u8, payload: &[u8]) {
-        let seq = match self.inner.seqs.get(&channel) {
-            Some(s) => s.fetch_add(1, Ordering::Relaxed),
-            None => return,
+    /// Send one sensor message to every session. Never blocks.
+    ///
+    /// `Ok` means accepted, not delivered. On an `every` channel a pilot too
+    /// slow to keep up loses its queue and `Event::MessageGap` says so; on a
+    /// `latest` channel a lost message is simply replaced by the next.
+    pub fn push_message(&self, channel: u8, payload: &[u8]) -> Result<(), MessageError> {
+        let spec = self
+            .inner
+            .cfg
+            .channels
+            .iter()
+            .find(|c| c.id == channel && c.kind == ChannelKind::Sensor)
+            .ok_or(MessageError::UnknownChannel(channel))?;
+        let too_large = MessageError::TooLarge {
+            channel,
+            len: payload.len(),
         };
-        let dg = packer::pack_message(channel, seq, self.now_us() as u32, payload);
-        // Counted once (not per session): the pilot pairs its own datagram
-        // count with `chunks_sent` to measure true loss, and it receives
-        // sensor datagrams on the same socket as video chunks.
-        self.inner
-            .counters
-            .chunks_sent
-            .fetch_add(1, Ordering::Relaxed);
-        self.inner
-            .counters
-            .bytes_sent
-            .fetch_add(dg.len() as u64, Ordering::Relaxed);
-        for s in self.inner.sessions.lock().unwrap().values() {
-            let _ = s.transport.send_datagram(dg.clone());
+        if payload.len() > spec.message_limit() {
+            return Err(too_large);
+        }
+        let now = self.now_us() as u32;
+        let sessions: Vec<Arc<SessionState>> = {
+            let s = self.inner.sessions.lock().unwrap();
+            s.values().cloned().collect()
+        };
+        let (on_streams, by_datagram): (Vec<_>, Vec<_>) = sessions
+            .into_iter()
+            .partition(|s| s.outboxes.contains_key(&channel));
+        for s in &on_streams {
+            let missed = s.outboxes[&channel].push(now, payload);
+            if missed > 0 {
+                self.gap(s, channel, missed, GapReason::Overflow);
+            }
+        }
+        if by_datagram.is_empty() {
+            return Ok(());
+        }
+
+        // The header has 16 bits for the length; no path takes even that much.
+        let fits = u16::try_from(payload.len()).is_ok();
+        let seq = self.inner.seqs[&channel].fetch_add(1, Ordering::Relaxed);
+        let (mut sent, mut refused) = (false, !fits);
+        if fits {
+            let dg = packer::pack_message(channel, seq, now, payload);
+            for s in &by_datagram {
+                match s.transport.send_datagram(dg.clone()) {
+                    Ok(()) => sent = true,
+                    Err(SendError::TooLarge) => refused = true,
+                    Err(SendError::Blocked | SendError::Closed) => {}
+                }
+            }
+            if sent {
+                // Counted once (not per session): the pilot pairs its own
+                // datagram count with `chunks_sent` to measure true loss, and it
+                // receives sensor datagrams on the same socket as video chunks.
+                // Messages on streams stay out of it for the same reason.
+                let c = &self.inner.counters;
+                c.chunks_sent.fetch_add(1, Ordering::Relaxed);
+                c.bytes_sent.fetch_add(dg.len() as u64, Ordering::Relaxed);
+            }
+        }
+        if refused {
+            return Err(too_large);
+        }
+        Ok(())
+    }
+
+    /// A queue per `every` sensor channel, for a pilot that reads streams. An
+    /// older pilot gets those channels as datagrams, the best it can do.
+    fn outboxes(&self, streams: u8) -> HashMap<u8, Outbox> {
+        if streams == 0 {
+            return HashMap::new();
+        }
+        self.every(ChannelKind::Sensor)
+            .map(|c| (c.id, Outbox::new(c.id, c.message_limit())))
+            .collect()
+    }
+
+    fn every(&self, kind: ChannelKind) -> impl Iterator<Item = &ChannelSpec> {
+        let all = self.inner.cfg.channels.iter();
+        all.filter(move |c| c.kind == kind && c.delivery == Delivery::Every)
+    }
+
+    fn gap(&self, st: &SessionState, channel: u8, missed: u32, reason: GapReason) {
+        tracing::warn!(session = %st.signal_id, channel, missed, reason = reason.as_str(), "messages missed");
+        let _ = self.inner.events.try_send(Event::MessageGap {
+            signal_id: st.signal_id.clone(),
+            channel,
+            missed,
+            reason,
+        });
+    }
+
+    /// Accept the driver's command streams until the session ends; aborting it
+    /// aborts every reader, so nothing arrives after `SessionEnded`.
+    async fn read_commands(self, st: Arc<SessionState>) {
+        let Some(mut streams) = st.transport.take_streams() else {
+            return;
+        };
+        if st.role != Role::Driver {
+            return; // dropping the receiver refuses every stream (ADR 0012)
+        }
+        // One stream per channel at a time, and room for a replacement to
+        // arrive before the one it replaces is seen to be reset.
+        let most = 2 * self.every(ChannelKind::Command).count();
+        let last = LastSeen::default();
+        let mut readers = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                s = streams.recv() => {
+                    let Some(s) = s else { break };
+                    if readers.len() < most {
+                        readers.spawn(self.clone().read_command_stream(st.clone(), s, last.clone()));
+                    }
+                }
+                Some(_) = readers.join_next() => {}
+            }
+        }
+        while readers.join_next().await.is_some() {}
+    }
+
+    async fn read_command_stream(
+        self,
+        st: Arc<SessionState>,
+        mut stream: seyd_transport::StreamReceiver,
+        last: LastSeen,
+    ) {
+        let Some(id) = messages::read_channel(&mut stream).await else {
+            return;
+        };
+        let Some(ch) = self.every(ChannelKind::Command).find(|c| c.id == id) else {
+            tracing::debug!(channel = id, "stream for a channel that takes none");
+            return;
+        };
+        let limit = ch.message_limit();
+        while let Some(m) = messages::read_message(&mut stream, limit).await {
+            // Held until the host has the command, so two streams of one
+            // channel cannot hand theirs over in the wrong order.
+            let mut last = last.lock().await;
+            let seen = last.entry(id).or_default();
+            let Some(missed) = messages::skipped(*seen, m.seq) else {
+                continue;
+            };
+            *seen = m.seq;
+            if missed > 0 {
+                self.gap(&st, id, missed, GapReason::Skipped);
+            }
+            let command = Event::Command {
+                channel: id,
+                payload: m.payload,
+            };
+            if self.inner.events.send(command).await.is_err() {
+                return;
+            }
         }
     }
 
@@ -992,13 +1138,14 @@ impl Engine {
             transport.close(1, "no hello");
             return;
         };
-        let (signal_id, token) = match serde_json::from_str::<FromPilot>(&first) {
+        let (signal_id, token, streams) = match serde_json::from_str::<FromPilot>(&first) {
             Ok(FromPilot::Hello {
                 proto: 2,
                 session_id,
                 token,
+                streams,
                 ..
-            }) => (session_id, token),
+            }) => (session_id, token, streams),
             Ok(FromPilot::Hello { proto, .. }) => {
                 let _ = seyd_transport::control::write_line(
                     &mut writer,
@@ -1031,6 +1178,7 @@ impl Engine {
             pilot: Mutex::new(PilotSample::default()),
             last_keyframe: Mutex::new(None),
             backlog_since: Mutex::new(None),
+            outboxes: self.outboxes(streams),
         });
         if let Err(reason) = self.admit(tid, state.clone()) {
             return refuse(&transport, &mut writer, &remote, reason).await;
@@ -1108,6 +1256,21 @@ impl Engine {
                     .await;
             }
         });
+
+        // Message tasks: `every` sensor channels out, `every` commands in.
+        let outbox_task = {
+            let st = state.clone();
+            tokio::spawn(async move {
+                let mut writers = tokio::task::JoinSet::new();
+                let ids: Vec<u8> = st.outboxes.keys().copied().collect();
+                for ch in ids {
+                    let st = st.clone();
+                    writers.spawn(async move { st.outboxes[&ch].run(&st.transport).await });
+                }
+                while writers.join_next().await.is_some() {}
+            })
+        };
+        let inbox_task = tokio::spawn(self.clone().read_commands(state.clone()));
 
         // Stats task: 1 Hz agent-stats.
         let engine = self.clone();
@@ -1202,7 +1365,15 @@ impl Engine {
         writer_task.abort();
         dg_task.abort();
         stats_task.abort();
+        outbox_task.abort();
+        inbox_task.abort();
         tracing::info!(session = %signal_id, %reason, "session ended");
+        for o in state.outboxes.values() {
+            let missed = o.undelivered();
+            if missed > 0 {
+                self.gap(&state, o.channel, missed, GapReason::SessionEnded);
+            }
+        }
         let _ = self
             .inner
             .events
@@ -1759,11 +1930,20 @@ mod admission_tests {
             fps: 30,
             layers: vec![],
             max_bitrate_kbps: 0,
+            delivery: Delivery::Latest,
+            max_message_bytes: 0,
+        };
+        let every = |c: ChannelSpec| ChannelSpec {
+            delivery: Delivery::Every,
+            ..c
         };
         Engine::new(EngineConfig {
             channels: vec![
                 ch(1, ChannelKind::Video, "cam"),
                 ch(2, ChannelKind::Command, "drive"),
+                ch(3, ChannelKind::Sensor, "position"),
+                every(ch(4, ChannelKind::Sensor, "log")),
+                every(ch(5, ChannelKind::Command, "mode")),
             ],
             profile: &seyd_qos::BALANCED,
             max_sessions: max,
@@ -1775,6 +1955,12 @@ mod admission_tests {
 
     /// Connect a pilot and return its socket once `hello` is sent.
     async fn pilot(e: &Engine, tid: u64, session: &str, token: Option<&str>) -> Ws {
+        let hello =
+            json!({"type":"hello","proto":2,"session_id":session,"client":{},"token":token});
+        connect(e, tid, hello).await
+    }
+
+    async fn connect(e: &Engine, tid: u64, hello: Value) -> Ws {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/relay", l.local_addr().unwrap());
         let e = e.clone();
@@ -1788,8 +1974,6 @@ mod admission_tests {
         ws.send(Message::Text(r#"{"type":"relay-attached"}"#.into()))
             .await
             .unwrap();
-        let hello =
-            json!({"type":"hello","proto":2,"session_id":session,"client":{},"token":token});
         say(&mut ws, hello).await;
         ws
     }
@@ -1971,5 +2155,256 @@ mod admission_tests {
         let (ack, _) = hear(&mut drv, &["qos-ack"]).await;
         assert_eq!(ack["profile"], "latency");
         assert_eq!(e.profile().name, "latency");
+    }
+
+    // ── messages on streams (ADR 0013) ───────────────────────────────────
+
+    async fn stream_pilot(e: &Engine, tid: u64, session: &str, role: Role) -> Ws {
+        e.expect_pilot(session, role);
+        let hello = json!({"type":"hello","proto":2,"session_id":session,"streams":1});
+        let mut ws = connect(e, tid, hello).await;
+        assert_eq!(outcome(&mut ws).await, role.as_str());
+        ws
+    }
+
+    /// A relay frame of kind 3: a piece of a one-way stream.
+    async fn piece(ws: &mut Ws, stream: u32, flags: u8, data: &[u8]) {
+        let mut b = vec![3u8];
+        b.extend(stream.to_be_bytes());
+        b.push(flags);
+        b.extend(data);
+        ws.send(Message::Binary(b.into())).await.unwrap();
+    }
+
+    fn message(seq: u32, payload: &[u8]) -> Vec<u8> {
+        let mut b = seq.to_be_bytes().to_vec();
+        b.extend([0; 4]);
+        b.extend((payload.len() as u32).to_be_bytes());
+        b.extend(payload);
+        b
+    }
+
+    /// The next frame of `kind`, without its kind byte.
+    async fn frame(ws: &mut Ws, kind: u8) -> Bytes {
+        let read = async {
+            loop {
+                match ws.next().await.expect("socket closed").unwrap() {
+                    Message::Binary(b) if b[0] == kind => return b.slice(1..),
+                    _ => {}
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(8), read)
+            .await
+            .expect("no such frame")
+    }
+
+    /// The next event about messages.
+    async fn event(rx: &mut mpsc::Receiver<Event>) -> Event {
+        let next = async {
+            loop {
+                let e = rx.recv().await.unwrap();
+                if matches!(
+                    e,
+                    Event::Command { .. } | Event::MessageGap { .. } | Event::SessionEnded { .. }
+                ) {
+                    return e;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(8), next)
+            .await
+            .expect("no event")
+    }
+
+    fn command(e: Event) -> (u8, Vec<u8>) {
+        match e {
+            Event::Command { channel, payload } => (channel, payload.to_vec()),
+            e => panic!("{e:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_sensor_messages_arrive_in_order_beside_datagrams() {
+        let (e, _rx) = engine(None, 4);
+        let mut ws = stream_pilot(&e, 1, "s", Role::Observer).await;
+        let big = vec![7u8; 100_000];
+        e.push_message(4, b"first").unwrap();
+        e.push_message(4, &big).unwrap();
+        e.push_message(3, b"here").unwrap();
+        assert_eq!(
+            &frame(&mut ws, 1).await[seyd_wire::v2::HEADER_LEN..],
+            b"here"
+        );
+        // `frame` skipped the pieces ahead of the datagram, so ask again.
+        let mut ws = stream_pilot(&e, 2, "s2", Role::Observer).await;
+        e.push_message(4, b"first").unwrap();
+        e.push_message(4, &big).unwrap();
+        let mut got = Vec::new();
+        let want = [vec![1, 4], message(1, b"first"), message(2, &big)].concat();
+        while got.len() < want.len() {
+            got.extend_from_slice(&frame(&mut ws, 3).await[5..]);
+        }
+        // Timestamps differ; blank them.
+        got[6..10].fill(0);
+        got[23..27].fill(0);
+        assert!(got == want);
+    }
+
+    #[tokio::test]
+    async fn an_older_pilot_gets_every_channels_as_datagrams() {
+        let (e, _rx) = engine(None, 4);
+        e.expect_pilot("s", Role::Observer);
+        let mut ws = pilot(&e, 1, "s", None).await;
+        assert_eq!(outcome(&mut ws).await, "observer");
+        e.push_message(4, b"log line").unwrap();
+        let f = frame(&mut ws, 1).await;
+        assert_eq!(&f[seyd_wire::v2::HEADER_LEN..], b"log line");
+    }
+
+    #[tokio::test]
+    async fn a_message_that_cannot_go_is_refused_and_not_counted() {
+        let (e, _rx) = engine(None, 4);
+        let _ws = stream_pilot(&e, 1, "s", Role::Observer).await;
+        let too_large = |channel, len| Err(MessageError::TooLarge { channel, len });
+        let over = crate::channels::DEFAULT_MAX_MESSAGE_BYTES as usize + 1;
+        assert_eq!(e.push_message(4, &vec![0; over]), too_large(4, over));
+        assert_eq!(e.push_message(3, &[0; 70_000]), too_large(3, 70_000));
+        assert_eq!(
+            e.push_message(2, b"x"),
+            Err(MessageError::UnknownChannel(2))
+        );
+        assert_eq!(
+            e.push_message(9, b"x"),
+            Err(MessageError::UnknownChannel(9))
+        );
+        // Counting it would read as packet loss at the pilot.
+        assert_eq!(e.inner.counters.chunks_sent.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn commands_on_a_stream_arrive_once_in_order_and_a_gap_is_told() {
+        let (e, mut rx) = engine(None, 4);
+        let mut ws = stream_pilot(&e, 1, "s", Role::Driver).await;
+        piece(&mut ws, 1, 0, &[1, 5]).await;
+        let two = [message(1, b"park"), message(2, b"photo")].concat();
+        piece(&mut ws, 1, 0, &two[..20]).await;
+        piece(&mut ws, 1, 0, &two[20..]).await;
+        assert_eq!(command(event(&mut rx).await), (5, b"park".to_vec()));
+        assert_eq!(command(event(&mut rx).await), (5, b"photo".to_vec()));
+        // The pilot gives up on a stream half way and goes on with 5.
+        piece(&mut ws, 1, 0, &message(3, b"never whole")[..15]).await;
+        piece(&mut ws, 1, 2, &[]).await;
+        piece(&mut ws, 2, 0, &[1, 5]).await;
+        piece(&mut ws, 2, 0, &message(2, b"photo")).await; // a repeat
+        piece(&mut ws, 2, 0, &message(5, b"dock")).await;
+        match event(&mut rx).await {
+            Event::MessageGap {
+                channel: 5,
+                missed: 2,
+                reason: GapReason::Skipped,
+                ..
+            } => {}
+            e => panic!("{e:?}"),
+        }
+        assert_eq!(command(event(&mut rx).await), (5, b"dock".to_vec()));
+    }
+
+    #[tokio::test]
+    async fn an_observers_command_stream_is_never_read() {
+        let (e, mut rx) = engine(None, 4);
+        let mut obs = stream_pilot(&e, 1, "o", Role::Observer).await;
+        let open = [vec![1, 5], message(1, b"observer")].concat();
+        piece(&mut obs, 1, 0, &open).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut drv = stream_pilot(&e, 2, "d", Role::Driver).await;
+        // Nor a stream for a channel that takes none.
+        piece(
+            &mut drv,
+            1,
+            0,
+            &[vec![1, 2], message(1, b"motion")].concat(),
+        )
+        .await;
+        piece(
+            &mut drv,
+            2,
+            0,
+            &[vec![1, 5], message(1, b"driver")].concat(),
+        )
+        .await;
+        assert_eq!(command(event(&mut rx).await), (5, b"driver".to_vec()));
+    }
+
+    #[tokio::test]
+    async fn a_pilot_that_stops_reading_loses_its_queue_and_nobody_elses() {
+        let (e, mut rx) = engine(None, 4);
+        let _stuck = stream_pilot(&e, 1, "stuck", Role::Observer).await;
+        let mut fine = stream_pilot(&e, 2, "fine", Role::Observer).await;
+        let reader = tokio::spawn(async move {
+            let mut n = 0;
+            while n < 40 * 1024 * 1024 {
+                n += frame(&mut fine, 3).await.len() - 5;
+            }
+        });
+        for _ in 0..40 {
+            e.push_message(4, &vec![0u8; 1024 * 1024]).unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        reader.await.unwrap();
+        match event(&mut rx).await {
+            Event::MessageGap {
+                signal_id,
+                channel: 4,
+                reason: GapReason::Overflow,
+                missed,
+            } => assert!(signal_id == "stuck" && missed > 0),
+            e => panic!("{e:?}"),
+        }
+        // What is still waiting when it goes is reported, before the end is.
+        e.revoke("stuck", "test");
+        let mut last = event(&mut rx).await;
+        loop {
+            let next = event(&mut rx).await;
+            match next {
+                Event::SessionEnded { signal_id, .. } if signal_id == "stuck" => break,
+                Event::MessageGap { .. } => last = next,
+                _ => {} // the other pilot has read all it wanted and left
+            }
+        }
+        match last {
+            Event::MessageGap { reason, missed, .. } => {
+                assert!(reason == GapReason::SessionEnded && missed > 0)
+            }
+            e => panic!("{e:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn messages_the_writer_failed_on_are_still_counted() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/relay", l.local_addr().unwrap());
+        let (_ws, session) = tokio::join!(
+            async {
+                let mut ws = tokio_tungstenite::accept_async(l.accept().await.unwrap().0)
+                    .await
+                    .unwrap();
+                ws.next().await.unwrap().unwrap();
+                let ok = Message::Text(r#"{"type":"relay-attached"}"#.into());
+                ws.send(ok).await.unwrap();
+                ws
+            },
+            Session::relay(1, &url, "s", "t", 1 << 18)
+        );
+        let session = session.unwrap();
+        session.close(0, "gone");
+        session.closed().await;
+        let o = Outbox::new(4, 1000);
+        o.push(0, b"one");
+        o.push(0, b"two");
+        let run = tokio::time::timeout(Duration::from_secs(5), o.run(&session));
+        run.await.expect("the writer stops with the session");
+        o.push(0, b"three");
+        assert_eq!(o.undelivered(), 3);
     }
 }

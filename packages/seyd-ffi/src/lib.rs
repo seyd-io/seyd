@@ -468,6 +468,9 @@ pub unsafe extern "C" fn seyd_channel_add(
             // Not in the C ABI yet: a host with a rate-limited encoder caps
             // its own requests in `on_requested_config` until it is.
             max_bitrate_kbps: 0,
+            // Nor these (ADR 0013, step 5): every C channel is `latest`.
+            delivery: Default::default(),
+            max_message_bytes: 0,
         });
         if let Some(o) = out_channel_id.as_mut() {
             *o = id;
@@ -713,7 +716,12 @@ pub unsafe extern "C" fn seyd_push_frame_layer(
     })
 }
 
-/// Send a message on a sensor channel. Never blocks.
+/// Send a message on a sensor channel to every connected pilot. Never blocks.
+///
+/// The message must fit in one datagram, about 1 kB; a larger one is dropped
+/// with a warning in the log. A lost message is not sent again: the next one
+/// replaces it. Channels where every message must arrive (ADR 0013) cannot be
+/// declared from C yet.
 ///
 /// # Safety
 /// `data` must point to `len` readable bytes.
@@ -738,7 +746,11 @@ pub unsafe extern "C" fn seyd_push_message(
             } else {
                 std::slice::from_raw_parts(data, len)
             };
-            core.push_message(channel, payload);
+            // A refusal joins the ABI with the settings that lead to it; until
+            // then a message that does not fit is logged and dropped.
+            if let Err(e) = core.push_message(channel, payload) {
+                tracing::warn!("{e}");
+            }
             SEYD_OK
         })
     })
@@ -949,6 +961,8 @@ unsafe fn dispatch(c: &seyd_callbacks, ev: AgentEvent) {
                 f(c.user, channel, payload.as_ptr(), payload.len());
             }
         }
+        // No C channel can be `every` yet, so there is nothing to report.
+        AgentEvent::MessageGap { .. } => {}
         AgentEvent::RequestedConfig(v) => {
             if let Some(f) = c.on_requested_config {
                 let json = cs(&v.to_string());

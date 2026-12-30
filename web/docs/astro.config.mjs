@@ -83,6 +83,7 @@ export default defineConfig({
             { label: 'A robot in Python', slug: 'robot/python' },
             { label: 'A robot in C', slug: 'robot/c' },
             { label: 'A robot in Rust', slug: 'robot/rust' },
+            { label: 'Messages', slug: 'robot/messages' },
             { label: 'The publisher contract', slug: 'robot/publisher-contract' },
             { label: 'Simulcast', slug: 'robot/simulcast' },
             { label: 'Encoder setup', slug: 'robot/encoder-setup' },

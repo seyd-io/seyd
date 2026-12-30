@@ -144,6 +144,14 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
             fps: c.fps,
             layers: c.layer_specs(),
             max_bitrate_kbps: c.max_bitrate_kbps,
+            delivery: c.delivery,
+            // Stated even when it is the default, so that a pilot refuses a
+            // command the UDP output could not pass on.
+            max_message_bytes: match (c.kind, c.max_message_bytes) {
+                (ChannelKind::Video, _) => 0,
+                (_, 0) => config::MAX_UDP_MESSAGE,
+                (_, n) => n,
+            },
         })
         .collect();
 
@@ -204,8 +212,14 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
                 let agent = agent.clone();
                 let id = spec.id;
                 tokio::spawn(async move {
+                    let mut told = false;
                     while let Some(m) = rx.recv().await {
-                        agent.push_message(id, &m);
+                        if let Err(e) = agent.push_message(id, &m) {
+                            // Once: a sensor that is too large is so every time.
+                            if !std::mem::replace(&mut told, true) {
+                                tracing::warn!("sensor message dropped: {e} (said once)");
+                            }
+                        }
                     }
                 });
             }
@@ -249,8 +263,13 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
                     }
                     AgentEvent::Command { channel, payload } => {
                         if let Some(t) = command_targets.get(&channel) {
-                            let _ = out_sock.send_to(&payload, t);
+                            if let Err(e) = out_sock.send_to(&payload, t) {
+                                tracing::warn!(channel, bytes = payload.len(), error = %e, "command output failed");
+                            }
                         }
+                    }
+                    AgentEvent::MessageGap { signal_id, channel, missed, reason } => {
+                        publisher.send(&serde_json::json!({"type":"message-gap","session_id":signal_id,"channel":channel,"missed":missed,"reason":reason.as_str()}));
                     }
                     AgentEvent::RequestedConfig(v) => { publisher.send(&v); }
                     AgentEvent::RecoveryRequest { channel, kind, reason } => {

@@ -45,6 +45,8 @@ One per channel; numbered from 1 in file order, and that numbering is what the p
 | `fps` | integer | no | `0`/`false` | Nominal frame rate of a video channel; 0 for messages. |
 | `layer` | array of tables | no | empty | Simulcast layers. Empty means the single `input` above — the ordinary case, and what every pre-simulcast config keeps doing. |
 | `max_bitrate_kbps` | integer | no | `0`/`false` | The most this video channel's publisher can encode, in kbps; 0 (the default) means it has no limit of its own. Set it when the encoder tops out below the QoS profile's ceiling — a drone whose highest setting is 4 Mbps under the `quality` profile's 6 — so the rate controller's range, floor and `video-config` requests stay within what the publisher can deliver. |
+| `delivery` | `"latest"` \| `"every"` | no | `"latest"` | How a `sensor` or `command` channel delivers its messages. `latest` (the default): the newest counts and a lost one is not sent again, for joysticks and positions. `every`: each one arrives, in order, while the session lives, for mode switches and log lines. Never use `every` for motion. |
+| `max_message_bytes` | integer | no | `0`/`false` | The largest message a `sensor` or `command` channel carries, in bytes; larger ones are refused. 0 (the default) means 65507, which is also the most, because the daemon's inputs and outputs are UDP datagrams. A `latest` channel is limited to about 1 kB whatever this says. |
 
 ## `[[channel.layer]]`
 

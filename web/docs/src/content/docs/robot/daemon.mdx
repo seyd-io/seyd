@@ -18,6 +18,7 @@ import bridge from '@repo/examples/demo-robot/bridge.py?raw';
 - **Video in** over `rtsp://` or `rtp://`. It depacketizes RTP and splits access units into chunks. It never decodes, re-encodes or inspects the picture.
 - **Sensor in** over `udp://`: each datagram becomes one message to every connected pilot.
 - **Commands out** as UDP datagrams: each driver message on a command channel is written to the channel's `output` address, one datagram per message, with nothing prepended. Commands from observers are dropped.
+- **Delivery** per sensor and command channel: the newest message, or every one. See [Messages](/docs/robot/messages/).
 - **Publisher control out** as JSON datagrams: what Seyd asks of your encoder, and when sessions start and end.
 
 <Figure caption="The daemon on the robot: camera streams in, generic UDP interfaces to your own code, publisher control out to whatever configures the encoder.">
@@ -52,7 +53,7 @@ This is the demo robot's real configuration, rendered from the repository. Every
 Section by section:
 
 - [`[agent]`](/docs/reference/seydd-config/#agent): the robot's identity and policy. `robot_id` and `signal_url` are required. `credential_path` holds the Ed25519 seed, created on first run, and defaults to `/var/lib/seyd/robot.key`. `qos_profile` is the ceiling (`latency`, `balanced` or `quality`; see [QoS profiles](/docs/reference/qos-profiles/)). `quic_port` (4433) is the UDP port a router forward or pinhole must open.
-- [`[[channel]]`](/docs/reference/seydd-config/#channel): one per channel, numbered from 1 in file order. That numbering is what the pilot sees. A `video` channel names its stream with `input`, or with [`[[channel.layer]]`](/docs/reference/seydd-config/#channellayer) entries for [simulcast](/docs/robot/simulcast/) as the demo does. A `sensor` channel names a `udp://` input. A `command` channel names a `udp://` output.
+- [`[[channel]]`](/docs/reference/seydd-config/#channel): one per channel, numbered from 1 in file order. That numbering is what the pilot sees. A `video` channel names its stream with `input`, or with [`[[channel.layer]]`](/docs/reference/seydd-config/#channellayer) entries for [simulcast](/docs/robot/simulcast/) as the demo does. A `sensor` channel names a `udp://` input. A `command` channel names a `udp://` output. Both take `delivery` and `max_message_bytes`, explained in [Messages](/docs/robot/messages/).
 - [`[publisher_control]`](/docs/reference/seydd-config/#publisher_control): where the daemon posts its JSON control messages.
 
 The section is spelled `[[channel]]`, not `[[channels]]`. The typo parses as an empty list, and the daemon then warns that the robot will announce nothing.
@@ -121,7 +122,7 @@ Three generic UDP interfaces connect the daemon to your own code. None of them k
 
 **Sensor input** (`kind = "sensor"`, `input = "udp://…"`). Bind nothing; send datagrams to the address and each one reaches every connected pilot as one sensor message.
 
-**Publisher control** (`[publisher_control] udp = "host:port"`). Best-effort JSON, one object per datagram, fire-and-forget. Four message types, quoted from the [protocol contract](/docs/reference/protocol/seydd/):
+**Publisher control** (`[publisher_control] udp = "host:port"`). Best-effort JSON, one object per datagram, fire-and-forget. Five message types, quoted from the [protocol contract](/docs/reference/protocol/seydd/):
 
 ```json
 {"type": "video-config", "channel": 1, "profile": "balanced",
@@ -133,12 +134,14 @@ Three generic UDP interfaces connect the daemon to your own code. None of them k
 {"type": "recovery-request", "channel": 1, "kind": "idr", "reason": "pilot-loss"}
 {"type": "layer", "channel": 1, "layer": 0, "name": "low", "reason": "down"}
 {"type": "session", "state": "started"|"ended", "session_id": "…", "role": "driver"|"observer", "sessions": 1}
+{"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"}
 ```
 
 - `video-config` is Seyd's targets for the encoder. It is sent once at start (`reason: "profile"`), when the profile changes (`"pilot-request"`), and whenever the closed-loop controller moves the request inside the ceiling (`"abr-down"`, `"abr-up"`). The publisher decides resolution, preset and VBV; Seyd states only what the transport can observe.
 - `recovery-request` means a pilot needs a recovery point now. Answer it. Keyframes are on demand ([ADR 0009](/docs/reference/adr/0009-keyframes-on-demand/)): with nobody answering, a joining pilot waits up to `maxGopMs` for a first picture.
 - `layer` says the relayed simulcast layer changed. Force a keyframe on the named stream if you can; Seyd switches on that layer's next keyframe either way.
 - `session` lets robot-side code park actuators when the last driver leaves.
+- `message-gap` says that messages on a `delivery = "every"` channel are missing and will not come. The reasons are on [Messages](/docs/robot/messages/#when-messages-are-missing).
 
 The full semantics, including the recovery ladder and the rate limit, are on [The publisher contract](/docs/robot/publisher-contract/).
 

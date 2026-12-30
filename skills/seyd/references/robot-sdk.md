@@ -13,8 +13,8 @@ lifecycle, rules and events are identical; only the spelling differs.
 | Layers | not exposed | `seyd_channel_add_layer(agent, ch, name, activate_above_kbps)` | `ChannelSpec.layers` |
 | Start | `start()` | `seyd_agent_start(agent)` (blocks until announced, a second or two) | `Agent::start(cfg)` → `(Agent, Receiver<AgentEvent>)` |
 | Video | `push_frame(ch, data, keyframe=, capture_ts_us=)` | `seyd_push_frame(agent, ch, data, len, keyframe, ts)` / `seyd_push_frame_layer(…, layer, …)` | `push_video(ch, VideoFrame { data, keyframe, capture_ts_us })` / `push_video_layer` |
-| Message | `push_message(ch, bytes\|str\|Mapping)` | `seyd_push_message(agent, ch, data, len)` | `push_message(ch, &[u8])` |
-| Events | `on_session_started(sid, role, path)`, `on_session_ended(sid, reason)`, `on_command(ch, payload)`, `on_requested_config(config)`, `on_recovery_request(ch, kind, reason)`, `on_signal_state(state, detail)`, `on_nat_report(report)` | the same names in `seyd_callbacks`, plus `on_layer_changed` | `AgentEvent::{SessionStarted, SessionEnded, Command, RequestedConfig, RecoveryRequest, LayerChanged, SignalConnected, SignalDisconnected, SignalDenied, NatReport}` |
+| Message | `push_message(ch, bytes\|str\|Mapping)` | `seyd_push_message(agent, ch, data, len)` | `push_message(ch, &[u8])` → `Err` when refused (too large, no such channel) |
+| Events | `on_session_started(sid, role, path)`, `on_session_ended(sid, reason)`, `on_command(ch, payload)`, `on_requested_config(config)`, `on_recovery_request(ch, kind, reason)`, `on_signal_state(state, detail)`, `on_nat_report(report)` | the same names in `seyd_callbacks`, plus `on_layer_changed` | `AgentEvent::{SessionStarted, SessionEnded, Command, MessageGap, RequestedConfig, RecoveryRequest, LayerChanged, SignalConnected, SignalDisconnected, SignalDenied, NatReport}` |
 | Channel by name | `channel(name)` / `channels` | `seyd_channel_id(agent, name, &id)` | `channels()` |
 | Profile | `set_qos_profile(name)` | `seyd_set_qos_profile` | `set_qos_profile` |
 | Status / counters | `set_status(mapping)`, `session_count`, `counters` | `seyd_set_status_json`, `seyd_session_count`, `seyd_counters` | `set_status`, `session_count`, `counters` |
@@ -124,6 +124,12 @@ checkout). The key file format is shared by every host.
 - Handlers run on one Seyd thread, in order, and must not block; a slow
   handler delays every later event. Do no I/O in a handler; queue and
   return.
+- A message must fit one datagram, about 1 kB; from C and Python a larger one is
+  dropped with a log line, and a lost one is not sent again. Channels where every
+  message must arrive (`delivery: Delivery::Every`, up to `max_message_bytes`)
+  can be declared in Rust and in `seydd`, not in C or Python yet. In Rust,
+  handle `MessageGap { signal_id, channel, missed, reason }`: those messages
+  will not come.
 - `push_frame` / `push_message` never block and may be called from any
   thread. Backlog drops are whole frames, counted in
   `counters.frames_dropped_backlog`; keyframes are never dropped.

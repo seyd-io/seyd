@@ -7,6 +7,7 @@
 // `p2p-failed` event with the robot's NatReport and is retried every 15 s.
 import { EngineEvent } from './engine.js';
 import { Host, InlineHost, WorkerHost, workerSupported } from './host.js';
+import { MESSAGE_HEADER, messageLimit, queueLimit } from './messages.js';
 import { SignalClient } from './signal.js';
 import { ChannelInfo, FailureReason, Offer, P2pFailure, PilotStats, QosInfo, SessionEvents, SessionState, TransportKind } from './types.js';
 
@@ -83,6 +84,9 @@ export class SeydSession {
   /** The engine was told to disconnect; whatever it still reports is about the old session. */
   private engineDetached = false;
   private decoderText = new TextDecoder();
+  /** Bytes given to the engine on each `every` channel and not yet sent. */
+  private queued = new Map<number, number>();
+  private datagramLimit = 0;
 
   constructor(private o: SeydSessionOptions) {
     this.signal = new SignalClient(o.signalUrl, o.token);
@@ -229,6 +233,7 @@ export class SeydSession {
         else if (ev.state === 'closed') { if (this.onClosedAck) { const k = this.onClosedAck; this.onClosedAck = null; k(); } else this.setState('closed'); }
         break;
       case 'welcome':
+        this.queued.clear();
         this.channels = ev.channels; this.qos = ev.qos; this.role = ev.role; this.pathLabel = ev.pathLabel; this.transport = ev.transport;
         if (this.sessionId) this.signal.report(this.sessionId, ev.transport, { path_label: ev.pathLabel });
         this.emit('welcome', { sessionId: ev.sessionId, role: ev.role, channels: ev.channels, qos: ev.qos, pathLabel: ev.pathLabel, transport: ev.transport });
@@ -249,6 +254,13 @@ export class SeydSession {
         this.emit('sensor', { channel: ch, seq: ev.seq, data, raw: ev.raw, sendTs: ev.sendTs });
         break;
       }
+      case 'message-gap': {
+        const ch = this.channels.find((c) => c.id === ev.channelId);
+        if (ch) this.emit('message-gap', { channel: ch, missed: ev.missed, reason: ev.reason });
+        break;
+      }
+      case 'message-settled': this.queued.set(ev.channelId, Math.max(0, (this.queued.get(ev.channelId) ?? 0) - ev.bytes)); break;
+      case 'datagram-limit': this.datagramLimit = ev.bytes; break;
       case 'frame': {
         const ch = this.channels.find((c) => c.id === ev.channelId);
         if (ch) this.emit('frame', { channel: ch, frame: ev.frame }); else ev.frame.close();
@@ -262,11 +274,33 @@ export class SeydSession {
     }
   }
 
-  /** Send a command on a named command channel. JSON-encodes objects for codec 'json'. */
-  send(channel: string, payload: unknown, _opts: { reliable?: boolean } = {}): boolean {
+  /**
+   * Send a command on a named command channel. An object is JSON-encoded, a
+   * string is sent as UTF-8, a `Uint8Array` as it is.
+   *
+   * How it travels is the channel's `delivery`, which the robot declares. On a
+   * `latest` channel a lost command is not sent again. On an `every` channel
+   * each one arrives, once and in order, while the session lives; those that
+   * had not left when it ended are reported by `message-gap` and are not sent
+   * later. Arrival at the robot is not proof that it acted: show the state the
+   * robot reports on a sensor channel, not the button.
+   *
+   * @returns `false`, with nothing sent, when the session is not `connected`,
+   * the robot has no such command channel, or the message is too large: over
+   * the channel's `max_message_bytes`, or over one datagram (about 1 kB) on a
+   * `latest` channel. On an `every` channel also when its queue is full, or
+   * when you are an observer.
+   */
+  send(channel: string, payload: unknown): boolean {
     const ch = this.channels.find((c) => c.name === channel && c.kind === 'command');
     if (!ch || this.state !== 'connected') return false;
     const bytes = payload instanceof Uint8Array ? payload : new TextEncoder().encode(typeof payload === 'string' ? payload : JSON.stringify(payload));
+    if (bytes.length > messageLimit(ch)) return false;
+    if (ch.delivery === 'every') {
+      const queued = (this.queued.get(ch.id) ?? 0) + MESSAGE_HEADER + bytes.length;
+      if (this.role !== 'driver' || queued > queueLimit(ch)) return false;
+      this.queued.set(ch.id, queued);
+    } else if (bytes.length > this.datagramLimit) return false;
     this.host.post({ t: 'send', channelId: ch.id, payload: bytes }, [bytes.buffer as ArrayBuffer]);
     return true;
   }

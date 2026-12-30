@@ -286,7 +286,12 @@ class Agent:
         )
 
     def push_message(self, channel: Channel | int, data: bytes | str | Mapping) -> None:
-        """Send a message on a sensor channel. Never blocks.
+        """Send a message on a sensor channel to every pilot. Never blocks.
+
+        The message must fit in one datagram, about 1 kB; a larger one is
+        dropped with a warning in the log. A lost message is not sent again:
+        the next one replaces it. Channels where every message must arrive
+        cannot be declared from Python yet.
 
         `dict` is encoded as JSON and `str` as UTF-8, since that is what almost
         every sensor channel carries.
