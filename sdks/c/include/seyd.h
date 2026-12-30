@@ -30,6 +30,11 @@
 #define SEYD_ABI_VERSION 1
 
 /**
+ * `max_age_ms` that never drops a command, however old.
+ */
+#define SEYD_NO_MAX_AGE 4294967295
+
+/**
  * Result of every fallible call. `SEYD_OK` is zero; everything else is an
  * error, and [`seyd_last_error`] carries a human-readable reason.
  */
@@ -62,6 +67,10 @@ typedef enum seyd_status {
      */
     SEYD_ERR_BACKPRESSURE = 6,
     SEYD_ERR_INTERNAL = 7,
+    /**
+     * The message is over the channel's `max_message_bytes`; nothing was sent.
+     */
+    SEYD_ERR_TOO_LARGE = 8,
 } seyd_status;
 
 typedef enum seyd_role {
@@ -93,6 +102,22 @@ typedef enum seyd_channel_kind {
      */
     SEYD_CHANNEL_COMMAND = 2,
 } seyd_channel_kind;
+
+/**
+ * How a sensor or command channel delivers its messages (ADR 0013).
+ */
+typedef enum seyd_delivery {
+    /**
+     * The newest counts: a lost message is not sent again and never delays the
+     * next. For joysticks, positions, scans.
+     */
+    SEYD_DELIVERY_LATEST = 0,
+    /**
+     * Each message arrives, once and in order, while the session lives. For
+     * mode switches, photo triggers, log lines. Never for motion.
+     */
+    SEYD_DELIVERY_EVERY = 1,
+} seyd_delivery;
 
 /**
  * Opaque agent handle.
@@ -217,6 +242,45 @@ typedef struct seyd_channel_config {
 } seyd_channel_config;
 
 /**
+ * How a sensor or command channel treats its messages (ADR 0013). A zeroed
+ * struct is what a channel has when `seyd_channel_set_message_options` is never
+ * called.
+ */
+typedef struct seyd_message_options {
+    enum seyd_delivery delivery;
+    /**
+     * The largest message, in bytes. 0 → 1 MiB; at most 16 MiB.
+     */
+    uint32_t max_message_bytes;
+    /**
+     * Sensor channels: keep the last message and give it to each pilot who
+     * joins. For a map or a configuration published once.
+     */
+    bool retain;
+    /**
+     * Command channels: drop a command older than this many milliseconds when
+     * it arrives, and report it to `on_message_gap` as `too-old`. 0 → 2000 on
+     * an `every` channel, no limit on a `latest` one. `SEYD_NO_MAX_AGE` → no
+     * limit.
+     */
+    uint32_t max_age_ms;
+} seyd_message_options;
+
+/**
+ * Messages are missing and will not come. `reason` is `skipped` (the pilot gave
+ * up on commands it had numbered), `overflow` (this pilot was too slow and its
+ * queue of sensor messages was discarded), `session-ended` (it left with sensor
+ * messages still waiting) or `too-old` (a command came too late and was
+ * dropped). Called on the same thread, and under the same rules, as every
+ * callback in `seyd_callbacks`.
+ */
+typedef void (*seyd_message_gap_fn)(void *user,
+                                    const char *session_id,
+                                    uint8_t channel,
+                                    uint32_t missed,
+                                    const char *reason);
+
+/**
  * Engine counters, sampled atomically-ish (each field is atomic; the set is
  * not a consistent snapshot).
  */
@@ -307,6 +371,44 @@ enum seyd_status seyd_channel_add_layer(struct seyd_agent *agent,
                                         uint32_t activate_above_kbps);
 
 /**
+ * Say how a sensor or command channel treats its messages: whether each one
+ * must arrive, how large they may be, whether the last is kept for pilots who
+ * join, and how old a command may be. Only valid before `seyd_agent_start`, on
+ * a channel added by `seyd_channel_add`. Without it the newest message counts
+ * and the limit is 1 MiB.
+ *
+ * # Safety
+ * `agent` must come from `seyd_agent_create`; `options` must be valid.
+ */
+enum seyd_status seyd_channel_set_message_options(struct seyd_agent *agent,
+                                                  uint8_t channel,
+                                                  const struct seyd_message_options *options);
+
+/**
+ * Set the callback for missing messages. It is not a field of `seyd_callbacks`,
+ * whose layout is part of the ABI. Only valid before `seyd_agent_start`. `user`
+ * is passed back as its first argument. NULL `callback` ignores the event.
+ *
+ * # Safety
+ * `agent` must come from `seyd_agent_create`; `user` must stay valid until
+ * `seyd_agent_destroy` returns.
+ */
+enum seyd_status seyd_set_on_message_gap(struct seyd_agent *agent,
+                                         seyd_message_gap_fn callback,
+                                         void *user);
+
+/**
+ * How much of the bitrate messages may use beside video, in percent, 1 to 100;
+ * 20 unless set. Counts messages on `every` and `retain` channels and those over
+ * about 1 kB. The video is asked for that much less while they are being sent.
+ * Only valid before `seyd_agent_start`.
+ *
+ * # Safety
+ * `agent` must come from `seyd_agent_create`.
+ */
+enum seyd_status seyd_set_message_share(struct seyd_agent *agent, uint32_t percent);
+
+/**
  * Bind, discover, announce and start serving. Blocks until the agent is
  * announced (discovery takes up to a second or two). Callbacks begin after
  * this returns `SEYD_OK`.
@@ -371,11 +473,16 @@ enum seyd_status seyd_push_frame_layer(struct seyd_agent *agent,
 /**
  * Send a message on a sensor channel to every connected pilot. Never blocks.
  *
- * The newest message counts. A small one that is lost is not sent again; one
- * over about 1 kB takes longer, and is skipped if a newer one is ready before
- * its turn. The most is 1 MiB; a larger one is dropped with a warning in the
- * log. Channels where every message must arrive (ADR 0013) cannot be
- * declared from C yet.
+ * `SEYD_OK` means accepted, not delivered. On a `latest` channel the newest
+ * message counts: a small one that is lost is not sent again, and one over about
+ * 1 kB takes longer and is skipped if a newer one is ready before its turn. On
+ * an `every` channel each one arrives while the session lives, and
+ * `on_message_gap` reports those that did not.
+ *
+ * `SEYD_ERR_TOO_LARGE`: over the channel's `max_message_bytes`, and sent to
+ * nobody. A pilot whose software predates message streams cannot take one over
+ * about 1 kB; it goes without, the log says so, and the result is `SEYD_OK`,
+ * since the others got it.
  *
  * # Safety
  * `data` must point to `len` readable bytes.

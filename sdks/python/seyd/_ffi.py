@@ -72,12 +72,15 @@ def _cdef_from_header(text: str) -> str:
 
     cffi runs no C preprocessor, so the include guard, the `#include`s and the
     `extern "C"` wrapper have to go. Everything that carries meaning — types,
-    struct layouts, function signatures — is passed through untouched.
+    struct layouts, function signatures, numeric constants — is passed through
+    untouched.
     """
     lines = []
     for line in text.splitlines():
         stripped = line.strip()
-        if stripped.startswith("#"):
+        if stripped.startswith("#") and not re.fullmatch(
+            r"#define \w+ \d+", stripped
+        ):
             continue
         if 'extern "C"' in line:
             continue

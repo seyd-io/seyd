@@ -11,7 +11,8 @@
 //! # Lifecycle
 //!
 //! `seyd_agent_create` → `seyd_channel_add` (once per channel, in the order
-//! the channels should be numbered) → `seyd_agent_start` → push media →
+//! the channels should be numbered; `seyd_channel_set_message_options` where the
+//! defaults do not fit) → `seyd_agent_start` → push media →
 //! `seyd_agent_stop` → `seyd_agent_destroy`.
 //!
 //! # Threading
@@ -26,7 +27,9 @@
 #![allow(non_camel_case_types)]
 
 use bytes::Bytes;
-use seyd_core::channels::{ChannelKind as CoreKind, ChannelSpec};
+use seyd_core::channels::{
+    ChannelKind as CoreKind, ChannelSpec, Delivery, LARGEST_MAX_MESSAGE_BYTES,
+};
 use seyd_core::{Agent, AgentConfig, AgentEvent, Role, VideoFrame};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -60,6 +63,8 @@ pub enum seyd_status {
     /// reports it through `frames_dropped_backlog` in [`seyd_counters`].
     SEYD_ERR_BACKPRESSURE = 6,
     SEYD_ERR_INTERNAL = 7,
+    /// The message is over the channel's `max_message_bytes`; nothing was sent.
+    SEYD_ERR_TOO_LARGE = 8,
 }
 
 use seyd_status::*;
@@ -82,6 +87,18 @@ pub enum seyd_channel_kind {
 pub enum seyd_role {
     SEYD_ROLE_DRIVER = 0,
     SEYD_ROLE_OBSERVER = 1,
+}
+
+/// How a sensor or command channel delivers its messages (ADR 0013).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum seyd_delivery {
+    /// The newest counts: a lost message is not sent again and never delays the
+    /// next. For joysticks, positions, scans.
+    SEYD_DELIVERY_LATEST = 0,
+    /// Each message arrives, once and in order, while the session lives. For
+    /// mode switches, photo triggers, log lines. Never for motion.
+    SEYD_DELIVERY_EVERY = 1,
 }
 
 #[repr(C)]
@@ -131,6 +148,43 @@ pub struct seyd_channel_config {
     /// Nominal frames per second for video; 0 otherwise.
     pub fps: u32,
 }
+
+/// `max_age_ms` that never drops a command, however old.
+pub const SEYD_NO_MAX_AGE: u32 = 4294967295;
+
+/// How a sensor or command channel treats its messages (ADR 0013). A zeroed
+/// struct is what a channel has when `seyd_channel_set_message_options` is never
+/// called.
+#[repr(C)]
+pub struct seyd_message_options {
+    pub delivery: seyd_delivery,
+    /// The largest message, in bytes. 0 → 1 MiB; at most 16 MiB.
+    pub max_message_bytes: u32,
+    /// Sensor channels: keep the last message and give it to each pilot who
+    /// joins. For a map or a configuration published once.
+    pub retain: bool,
+    /// Command channels: drop a command older than this many milliseconds when
+    /// it arrives, and report it to `on_message_gap` as `too-old`. 0 → 2000 on
+    /// an `every` channel, no limit on a `latest` one. `SEYD_NO_MAX_AGE` → no
+    /// limit.
+    pub max_age_ms: u32,
+}
+
+/// Messages are missing and will not come. `reason` is `skipped` (the pilot gave
+/// up on commands it had numbered), `overflow` (this pilot was too slow and its
+/// queue of sensor messages was discarded), `session-ended` (it left with sensor
+/// messages still waiting) or `too-old` (a command came too late and was
+/// dropped). Called on the same thread, and under the same rules, as every
+/// callback in `seyd_callbacks`.
+pub type seyd_message_gap_fn = Option<
+    unsafe extern "C" fn(
+        user: *mut c_void,
+        session_id: *const c_char,
+        channel: u8,
+        missed: u32,
+        reason: *const c_char,
+    ),
+>;
 
 /// Engine counters, sampled atomically-ish (each field is atomic; the set is
 /// not a consistent snapshot).
@@ -209,8 +263,15 @@ pub struct seyd_callbacks {
 /// Callbacks travel to the dispatch thread. C has no opinion about `Send`, so
 /// the contract is the caller's: the `user` pointer must remain valid and
 /// usable from another thread until `seyd_agent_destroy` returns.
-struct Callbacks(seyd_callbacks);
+struct Callbacks(seyd_callbacks, MessageGap);
 unsafe impl Send for Callbacks {}
+
+/// Not in `seyd_callbacks`, whose layout is fixed (ADR 0004 rule 3).
+#[derive(Clone, Copy)]
+struct MessageGap {
+    f: seyd_message_gap_fn,
+    user: *mut c_void,
+}
 
 // ── the agent handle ─────────────────────────────────────────────────────
 
@@ -218,7 +279,7 @@ unsafe impl Send for Callbacks {}
 pub struct seyd_agent {
     runtime: tokio::runtime::Runtime,
     state: Mutex<State>,
-    callbacks: Option<Callbacks>,
+    callbacks: Mutex<Callbacks>,
 }
 
 enum State {
@@ -396,19 +457,13 @@ pub unsafe extern "C" fn seyd_agent_create(
         let handle = Box::new(seyd_agent {
             runtime,
             state: Mutex::new(State::Configuring { cfg: agent_cfg }),
-            callbacks: callbacks.as_ref().map(|c| {
-                Callbacks(seyd_callbacks {
-                    user: c.user,
-                    on_session_started: c.on_session_started,
-                    on_session_ended: c.on_session_ended,
-                    on_command: c.on_command,
-                    on_requested_config: c.on_requested_config,
-                    on_recovery_request: c.on_recovery_request,
-                    on_layer_changed: c.on_layer_changed,
-                    on_signal_state: c.on_signal_state,
-                    on_nat_report: c.on_nat_report,
-                })
-            }),
+            callbacks: Mutex::new(Callbacks(
+                callbacks.as_ref().map_or(NO_CALLBACKS, copy_callbacks),
+                MessageGap {
+                    f: None,
+                    user: std::ptr::null_mut(),
+                },
+            )),
         });
         *out = Box::into_raw(handle);
         SEYD_OK
@@ -469,7 +524,7 @@ pub unsafe extern "C" fn seyd_channel_add(
             // Not in the C ABI yet: a host with a rate-limited encoder caps
             // its own requests in `on_requested_config` until it is.
             max_bitrate_kbps: 0,
-            // Nor these (ADR 0013, step 5): every C channel is `latest`.
+            // Set afterwards with `seyd_channel_set_message_options`.
             delivery: Default::default(),
             max_message_bytes: 0,
             retain: false,
@@ -554,6 +609,115 @@ pub unsafe extern "C" fn seyd_channel_add_layer(
     })
 }
 
+/// Say how a sensor or command channel treats its messages: whether each one
+/// must arrive, how large they may be, whether the last is kept for pilots who
+/// join, and how old a command may be. Only valid before `seyd_agent_start`, on
+/// a channel added by `seyd_channel_add`. Without it the newest message counts
+/// and the limit is 1 MiB.
+///
+/// # Safety
+/// `agent` must come from `seyd_agent_create`; `options` must be valid.
+#[no_mangle]
+pub unsafe extern "C" fn seyd_channel_set_message_options(
+    agent: *mut seyd_agent,
+    channel: u8,
+    options: *const seyd_message_options,
+) -> seyd_status {
+    guard(|| {
+        let (Some(agent), Some(o)) = (agent.as_ref(), options.as_ref()) else {
+            return fail(SEYD_ERR_INVALID_ARG, "agent and options must not be NULL");
+        };
+        let mut state = agent.state.lock().unwrap();
+        let State::Configuring { cfg } = &mut *state else {
+            return fail(SEYD_ERR_STATE, "message options must be set before start");
+        };
+        let Some(c) = cfg.channels.iter_mut().find(|c| c.id == channel) else {
+            return fail(SEYD_ERR_NOT_FOUND, "no such channel");
+        };
+        let refuse = |why: &str| fail(SEYD_ERR_INVALID_ARG, format!("channel {:?}: {why}", c.name));
+        if c.kind == CoreKind::Video {
+            return refuse("video has its own delivery; these are for sensors and commands");
+        }
+        if o.retain && c.kind != CoreKind::Sensor {
+            return refuse("retain is for sensor channels; a command is never repeated");
+        }
+        if o.max_age_ms != 0 && c.kind != CoreKind::Command {
+            return refuse("max_age_ms is for command channels");
+        }
+        if o.max_message_bytes > LARGEST_MAX_MESSAGE_BYTES {
+            return refuse("max_message_bytes can be at most 16777216 (16 MiB)");
+        }
+        c.delivery = match o.delivery {
+            seyd_delivery::SEYD_DELIVERY_LATEST => Delivery::Latest,
+            seyd_delivery::SEYD_DELIVERY_EVERY => Delivery::Every,
+        };
+        c.max_message_bytes = o.max_message_bytes;
+        c.retain = o.retain;
+        c.max_age_ms = match o.max_age_ms {
+            0 => None,
+            SEYD_NO_MAX_AGE => Some(0),
+            ms => Some(ms),
+        };
+        SEYD_OK
+    })
+}
+
+/// Set the callback for missing messages. It is not a field of `seyd_callbacks`,
+/// whose layout is part of the ABI. Only valid before `seyd_agent_start`. `user`
+/// is passed back as its first argument. NULL `callback` ignores the event.
+///
+/// # Safety
+/// `agent` must come from `seyd_agent_create`; `user` must stay valid until
+/// `seyd_agent_destroy` returns.
+#[no_mangle]
+pub unsafe extern "C" fn seyd_set_on_message_gap(
+    agent: *mut seyd_agent,
+    callback: seyd_message_gap_fn,
+    user: *mut c_void,
+) -> seyd_status {
+    guard(|| {
+        let Some(agent) = agent.as_ref() else {
+            return fail(SEYD_ERR_INVALID_ARG, "agent must not be NULL");
+        };
+        if !matches!(*agent.state.lock().unwrap(), State::Configuring { .. }) {
+            return fail(SEYD_ERR_STATE, "callbacks must be set before start");
+        }
+        agent.callbacks.lock().unwrap().1 = MessageGap { f: callback, user };
+        SEYD_OK
+    })
+}
+
+/// How much of the bitrate messages may use beside video, in percent, 1 to 100;
+/// 20 unless set. Counts messages on `every` and `retain` channels and those over
+/// about 1 kB. The video is asked for that much less while they are being sent.
+/// Only valid before `seyd_agent_start`.
+///
+/// # Safety
+/// `agent` must come from `seyd_agent_create`.
+#[no_mangle]
+pub unsafe extern "C" fn seyd_set_message_share(
+    agent: *mut seyd_agent,
+    percent: u32,
+) -> seyd_status {
+    guard(|| {
+        let Some(agent) = agent.as_ref() else {
+            return fail(SEYD_ERR_INVALID_ARG, "agent must not be NULL");
+        };
+        if !(1..=100).contains(&percent) {
+            return fail(
+                SEYD_ERR_INVALID_ARG,
+                "message share is a percentage, 1 to 100",
+            );
+        }
+        let mut state = agent.state.lock().unwrap();
+        let State::Configuring { cfg } = &mut *state else {
+            return fail(SEYD_ERR_STATE, "message share must be set before start");
+        };
+        cfg.message_share = percent;
+        SEYD_OK
+    })
+}
+
 /// Bind, discover, announce and start serving. Blocks until the agent is
 /// announced (discovery takes up to a second or two). Callbacks begin after
 /// this returns `SEYD_OK`.
@@ -581,14 +745,17 @@ pub unsafe extern "C" fn seyd_agent_start(agent: *mut seyd_agent) -> seyd_status
         };
         // One dedicated thread delivers callbacks in order, off the runtime's
         // workers, so a slow callback cannot stall the media path.
-        let pump = agent.callbacks.as_ref().map(|cbs| {
-            let cbs = Callbacks(copy_callbacks(&cbs.0));
-            std::thread::Builder::new()
-                .name("seyd-callbacks".into())
-                .spawn(move || pump_events(cbs, events))
-                .expect("spawn callback thread")
-        });
-        *state = State::Running { agent: core, pump };
+        // Also without callbacks: the agent stops when nobody takes its events.
+        let cbs = agent.callbacks.lock().unwrap();
+        let cbs = Callbacks(copy_callbacks(&cbs.0), cbs.1);
+        let pump = std::thread::Builder::new()
+            .name("seyd-callbacks".into())
+            .spawn(move || pump_events(cbs, events))
+            .expect("spawn callback thread");
+        *state = State::Running {
+            agent: core,
+            pump: Some(pump),
+        };
         SEYD_OK
     })
 }
@@ -721,11 +888,16 @@ pub unsafe extern "C" fn seyd_push_frame_layer(
 
 /// Send a message on a sensor channel to every connected pilot. Never blocks.
 ///
-/// The newest message counts. A small one that is lost is not sent again; one
-/// over about 1 kB takes longer, and is skipped if a newer one is ready before
-/// its turn. The most is 1 MiB; a larger one is dropped with a warning in the
-/// log. Channels where every message must arrive (ADR 0013) cannot be
-/// declared from C yet.
+/// `SEYD_OK` means accepted, not delivered. On a `latest` channel the newest
+/// message counts: a small one that is lost is not sent again, and one over about
+/// 1 kB takes longer and is skipped if a newer one is ready before its turn. On
+/// an `every` channel each one arrives while the session lives, and
+/// `on_message_gap` reports those that did not.
+///
+/// `SEYD_ERR_TOO_LARGE`: over the channel's `max_message_bytes`, and sent to
+/// nobody. A pilot whose software predates message streams cannot take one over
+/// about 1 kB; it goes without, the log says so, and the result is `SEYD_OK`,
+/// since the others got it.
 ///
 /// # Safety
 /// `data` must point to `len` readable bytes.
@@ -739,7 +911,18 @@ pub unsafe extern "C" fn seyd_push_message(
     guard(|| {
         with_running(agent, |core| {
             match core.channels().iter().find(|c| c.id == channel) {
-                Some(c) if c.kind == CoreKind::Sensor => {}
+                Some(c) if c.kind == CoreKind::Sensor => {
+                    if len > c.message_limit() {
+                        return fail(
+                            SEYD_ERR_TOO_LARGE,
+                            format!(
+                                "a message of {len} bytes is over the limit of {} on channel {:?}",
+                                c.message_limit(),
+                                c.name
+                            ),
+                        );
+                    }
+                }
                 Some(_) => return fail(SEYD_ERR_INVALID_ARG, "not a sensor channel"),
                 None => return fail(SEYD_ERR_NOT_FOUND, "no such channel"),
             }
@@ -750,8 +933,8 @@ pub unsafe extern "C" fn seyd_push_message(
             } else {
                 std::slice::from_raw_parts(data, len)
             };
-            // A refusal joins the ABI with the settings that lead to it; until
-            // then a message that does not fit is logged and dropped.
+            // What is left to refuse is one an older pilot cannot take. That is
+            // no fault of the caller's, who must not see an error depend on it.
             if let Err(e) = core.push_message(channel, payload) {
                 tracing::warn!("{e}");
             }
@@ -908,6 +1091,18 @@ unsafe fn with_running(
     }
 }
 
+const NO_CALLBACKS: seyd_callbacks = seyd_callbacks {
+    user: std::ptr::null_mut(),
+    on_session_started: None,
+    on_session_ended: None,
+    on_command: None,
+    on_requested_config: None,
+    on_recovery_request: None,
+    on_layer_changed: None,
+    on_signal_state: None,
+    on_nat_report: None,
+};
+
 fn copy_callbacks(c: &seyd_callbacks) -> seyd_callbacks {
     seyd_callbacks {
         user: c.user,
@@ -924,18 +1119,18 @@ fn copy_callbacks(c: &seyd_callbacks) -> seyd_callbacks {
 
 /// Deliver events to C, in order, on this thread until the agent stops.
 fn pump_events(cbs: Callbacks, mut events: tokio::sync::mpsc::Receiver<AgentEvent>) {
-    let c = &cbs.0;
+    let Callbacks(c, gap) = &cbs;
     while let Some(ev) = events.blocking_recv() {
         // A panic while marshalling must not unwind into C, and must not kill
         // the pump — the next event may well be fine.
-        let _ = catch_unwind(AssertUnwindSafe(|| unsafe { dispatch(c, ev) }));
+        let _ = catch_unwind(AssertUnwindSafe(|| unsafe { dispatch(c, gap, ev) }));
     }
 }
 
 /// Marshal one event into a C callback. Every `CString` is bound to a local so
 /// it outlives the call — the pointers are only valid for its duration, which
 /// is the documented contract.
-unsafe fn dispatch(c: &seyd_callbacks, ev: AgentEvent) {
+unsafe fn dispatch(c: &seyd_callbacks, gap: &MessageGap, ev: AgentEvent) {
     fn cs(s: &str) -> CString {
         CString::new(s).unwrap_or_default()
     }
@@ -965,8 +1160,17 @@ unsafe fn dispatch(c: &seyd_callbacks, ev: AgentEvent) {
                 f(c.user, channel, payload.as_ptr(), payload.len());
             }
         }
-        // No C channel can be `every` yet, so there is nothing to report.
-        AgentEvent::MessageGap { .. } => {}
+        AgentEvent::MessageGap {
+            signal_id,
+            channel,
+            missed,
+            reason,
+        } => {
+            if let Some(f) = gap.f {
+                let (id, reason) = (cs(&signal_id), cs(reason.as_str()));
+                f(gap.user, id.as_ptr(), channel, missed, reason.as_ptr());
+            }
+        }
         AgentEvent::RequestedConfig(v) => {
             if let Some(f) = c.on_requested_config {
                 let json = cs(&v.to_string());

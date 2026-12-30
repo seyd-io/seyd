@@ -42,6 +42,21 @@ with Agent("my-robot", "wss://signal.seyd.io/ws", qos_profile="latency") as agen
 
 Seyd relays encoded bytes. It never decodes, re-encodes or inspects a payload: hand it the access units your encoder produced, one per `push_frame`, and the pilot decodes exactly those.
 
+### Messages that must arrive, or be kept
+
+A sensor or command channel sends the newest message and lets a lost one go, which is right for anything repeated. `add_channel` takes four more settings for the rest:
+
+```python
+from seyd import Delivery
+
+agent.add_channel(ChannelKind.SENSOR, "log", delivery=Delivery.EVERY)
+agent.add_channel(ChannelKind.SENSOR, "map", codec="octet-stream", retain=True)
+agent.add_channel(ChannelKind.COMMAND, "mode", delivery=Delivery.EVERY, max_age_ms=2000)
+agent.on_message_gap = lambda session, channel, missed, reason: log.warning(reason)
+```
+
+`push_message` raises `MessageTooLarge` for one over the channel's `max_message_bytes`, 1 MiB unless set. [Messages](/docs/robot/messages/) explains the choices, with a complete Python robot that uses them.
+
 ## The example: a robot with its own encoder
 
 `sdks/python/examples/ffmpeg_robot.py` is a complete robot. x264 runs in a pipe, access units go straight into Seyd, and there is a sensor channel and a command channel. It is rendered here from the repository, so what you read is what runs.

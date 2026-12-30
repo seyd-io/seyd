@@ -10,17 +10,20 @@ lifecycle, rules and events are identical; only the spelling differs.
 | Build | `cargo build -p seyd-ffi --release`; `pip install cffi`; `PYTHONPATH=sdks/python` | `cargo build -p seyd-ffi --release`; link `-lseyd` | workspace crate |
 | Create | `Agent(robot_id, signal_url, credential_path=…, qos_profile=…, max_sessions=…, quic_port=…, ipv6=…, port_mapping=…, host_override=…)` | `seyd_agent_create(&cfg, &callbacks, &agent)` | `AgentConfig { … }` |
 | Channel | `add_channel(ChannelKind.VIDEO\|SENSOR\|COMMAND, name, codec=…, fps=…)` → `Channel` | `seyd_channel_add(agent, &cfg, &id)` | `ChannelSpec { id, kind, name, codec, fps, layers, max_bitrate_kbps }` in `AgentConfig.channels` |
+| Message options (sensor, command) | `add_channel(…, delivery=Delivery.EVERY, max_message_bytes=, retain=, max_age_ms=)` | `seyd_channel_set_message_options(agent, ch, &opts)` with `seyd_message_options`, after adding, before start | `ChannelSpec { delivery, max_message_bytes, retain, max_age_ms }` |
+| Share for messages beside video | `Agent(…, message_share=20)` | `seyd_set_message_share(agent, percent)` before start | `AgentConfig.message_share` |
+| Messages missing | `on_message_gap(sid, ch, missed, reason)` | `seyd_set_on_message_gap(agent, fn, user)` before start | `AgentEvent::MessageGap` |
 | Layers | not exposed | `seyd_channel_add_layer(agent, ch, name, activate_above_kbps)` | `ChannelSpec.layers` |
 | Start | `start()` | `seyd_agent_start(agent)` (blocks until announced, a second or two) | `Agent::start(cfg)` → `(Agent, Receiver<AgentEvent>)` |
 | Video | `push_frame(ch, data, keyframe=, capture_ts_us=)` | `seyd_push_frame(agent, ch, data, len, keyframe, ts)` / `seyd_push_frame_layer(…, layer, …)` | `push_video(ch, VideoFrame { data, keyframe, capture_ts_us })` / `push_video_layer` |
-| Message | `push_message(ch, bytes\|str\|Mapping)` | `seyd_push_message(agent, ch, data, len)` | `push_message(ch, &[u8])` → `Err` when refused (too large, no such channel) |
+| Message | `push_message(ch, bytes\|str\|Mapping)`; raises `MessageTooLarge` | `seyd_push_message(agent, ch, data, len)` → `SEYD_ERR_TOO_LARGE` | `push_message(ch, &[u8])` → `Err` when refused (too large, no such channel) |
 | Events | `on_session_started(sid, role, path)`, `on_session_ended(sid, reason)`, `on_command(ch, payload)`, `on_requested_config(config)`, `on_recovery_request(ch, kind, reason)`, `on_signal_state(state, detail)`, `on_nat_report(report)` | the same names in `seyd_callbacks`, plus `on_layer_changed` | `AgentEvent::{SessionStarted, SessionEnded, Command, MessageGap, RequestedConfig, RecoveryRequest, LayerChanged, SignalConnected, SignalDisconnected, SignalDenied, NatReport}` |
 | Channel by name | `channel(name)` / `channels` | `seyd_channel_id(agent, name, &id)` | `channels()` |
 | Profile | `set_qos_profile(name)` | `seyd_set_qos_profile` | `set_qos_profile` |
 | Status / counters | `set_status(mapping)`, `session_count`, `counters` | `seyd_set_status_json`, `seyd_session_count`, `seyd_counters` | `set_status`, `session_count`, `counters` |
 | Stop | `stop()` / `close()` / `with Agent(...) as agent:` | `seyd_agent_stop`, `seyd_agent_destroy` | `stop()` |
 | Logging | — | `seyd_init_logging("info")` once, before create | `tracing_subscriber::fmt().init()` |
-| Errors | `SeydError` | `seyd_status` (`SEYD_OK` = 0); `seyd_last_error()` thread-local | `Result` |
+| Errors | `SeydError`, `MessageTooLarge` | `seyd_status` (`SEYD_OK` = 0); `seyd_last_error()` thread-local | `Result` |
 | Versions | `seyd.ABI_VERSION` | `seyd_abi_version()` against `SEYD_ABI_VERSION`; `seyd_version()` is the library version string | crate version |
 
 ## The shape, in Python
@@ -124,15 +127,18 @@ checkout). The key file format is shared by every host.
 - Handlers run on one Seyd thread, in order, and must not block; a slow
   handler delays every later event. Do no I/O in a handler; queue and
   return.
-- A message may be up to 1 MiB; from C and Python a larger one is dropped with a
-  log line. Those over about 1 kB share 20 % of the bitrate
-  (`AgentConfig::message_share` in Rust, fixed in C and Python), and one that is
-  overtaken by a newer one is skipped. A lost one is not sent again. Channels where every
-  message must arrive (`delivery: Delivery::Every`), `retain` (the last message
-  goes to each pilot who joins) and `max_age_ms` (drop late commands)
-  can be declared in Rust and in `seydd`, not in C or Python yet. In Rust,
-  handle `MessageGap { signal_id, channel, missed, reason }`: those messages
-  will not come.
+- Choose per sensor and command channel. `every` for what is said once (mode
+  switch, log line), never for motion. `retain` for what is published once and
+  needed by everyone who joins (map, configuration). `max_age_ms` drops commands
+  that arrive late: 2 s unless set on `every`, off on `latest`; `0` is off in
+  Python, `SEYD_NO_MAX_AGE` in C, `Some(0)` in Rust. A message may be up to 1 MiB
+  unless `max_message_bytes` says otherwise, 16 MiB at most.
+- `every` and `retain` channels, and messages over about 1 kB, share 20 % of the
+  bitrate beside video (`message_share`). On `latest`, one that is overtaken by a
+  newer one is skipped, and a lost one is not sent again.
+- Handle the message gap: those messages will not come. `too-old` is a command
+  that was not carried out; the operator is told too. Complete robots with all of
+  it: `sdks/python/examples/messages_robot.py`, `sdks/c/examples/messages-robot.c`.
 - `push_frame` / `push_message` never block and may be called from any
   thread. Backlog drops are whole frames, counted in
   `counters.frames_dropped_backlog`; keyframes are never dropped.

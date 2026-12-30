@@ -18,6 +18,8 @@ from ._ffi import ffi, lib, last_error, to_c
 __all__ = [
     "Agent",
     "ChannelKind",
+    "Delivery",
+    "MessageTooLarge",
     "Role",
     "SignalState",
     "SeydError",
@@ -31,6 +33,17 @@ class ChannelKind(enum.IntEnum):
     VIDEO = 0
     SENSOR = 1
     COMMAND = 2
+
+
+class Delivery(enum.IntEnum):
+    """How a sensor or command channel delivers its messages (ADR 0013)."""
+
+    #: The newest counts: a lost message is not sent again and never delays the
+    #: next. For joysticks, positions, scans.
+    LATEST = 0
+    #: Each message arrives, once and in order, while the session lives. For
+    #: mode switches, photo triggers, log lines. **Never for motion.**
+    EVERY = 1
 
 
 class Role(enum.IntEnum):
@@ -55,7 +68,13 @@ class SeydError(RuntimeError):
         self.status = status
 
 
+class MessageTooLarge(SeydError):
+    """The message is over the channel's `max_message_bytes`; nothing was sent."""
+
+
 def _check(status: int) -> None:
+    if status == lib.SEYD_ERR_TOO_LARGE:
+        raise MessageTooLarge(status, last_error())
     if status != lib.SEYD_OK:
         raise SeydError(status, last_error() or f"seyd status {status}")
 
@@ -130,7 +149,13 @@ class Agent:
         host_override: str | None = None,
         qos_profile: str = "balanced",
         max_sessions: int = 0,
+        message_share: int = 20,
     ):
+        """`message_share` is how much of the bitrate messages may use beside
+        video, in percent. It counts messages on `Delivery.EVERY` and `retain`
+        channels and those over about 1 kB; the video is asked for that much less
+        while they are being sent.
+        """
         #: Called as ``(session_id, role, path_label)`` when a pilot is admitted.
         self.on_session_started: Callable[[str, Role, str], None] | None = None
         #: Called as ``(session_id, reason)``. **Park actuators here** — it fires
@@ -138,6 +163,12 @@ class Agent:
         self.on_session_ended: Callable[[str, str], None] | None = None
         #: Called as ``(channel_id, payload)`` for each driver command.
         self.on_command: Callable[[int, bytes], None] | None = None
+        #: Called as ``(session_id, channel_id, missed, reason)`` when messages are
+        #: missing and will not come. ``skipped``: the pilot gave up on commands.
+        #: ``overflow``: this pilot was too slow and its queue of sensor messages
+        #: was discarded. ``session-ended``: it left with some still waiting.
+        #: ``too-old``: a command came too late and was dropped.
+        self.on_message_gap: Callable[[str, int, int, str], None] | None = None
         #: Called as ``(config)`` with Seyd's targets for the publisher — the
         #: ``video-config`` document of docs/protocol/seydd.md: ``maxBitrateKbps``,
         #: ``latencyBudgetMs``, ``maxGopMs``, ``preferIntraRefresh``,
@@ -181,6 +212,8 @@ class Agent:
         )
         _check(lib.seyd_agent_create(cfg, self._trampolines, self._handle))
         self._agent = self._handle[0]
+        _check(lib.seyd_set_on_message_gap(self._agent, self._message_gap, ffi.NULL))
+        _check(lib.seyd_set_message_share(self._agent, message_share))
 
     # ── configuration ────────────────────────────────────────────────────
 
@@ -191,11 +224,24 @@ class Agent:
         *,
         codec: str | None = None,
         fps: int = 0,
+        delivery: Delivery = Delivery.LATEST,
+        max_message_bytes: int = 0,
+        retain: bool = False,
+        max_age_ms: int | None = None,
     ) -> Channel:
         """Add a channel. Only valid before :meth:`start`.
 
         Channels are numbered from 1 in the order they are added, and that
         numbering is what the pilot sees.
+
+        The rest is for sensor and command channels. `delivery` says whether the
+        newest message is enough or each one must arrive. `max_message_bytes` is
+        the largest message: 0 means 1 MiB, and 16 MiB is the most. `retain`
+        keeps the last message of a sensor channel and gives it to each pilot who
+        joins, for a map or a configuration published once. `max_age_ms` drops a
+        command that is older than that when it arrives and reports it to
+        ``on_message_gap``: `None` means 2000 on a `Delivery.EVERY` channel and no
+        limit on a `Delivery.LATEST` one, 0 means no limit.
         """
         codec = codec or ("avc1.42001f" if kind == ChannelKind.VIDEO else "json")
         name_c, codec_c = to_c(name), to_c(codec)
@@ -206,6 +252,20 @@ class Agent:
         out = ffi.new("uint8_t *")
         _check(lib.seyd_channel_add(self._agent, cfg, out))
         channel = Channel(out[0], ChannelKind(kind), name, codec, fps)
+        if (delivery, max_message_bytes, retain, max_age_ms) != (0, 0, False, None):
+            age = {None: 0, 0: lib.SEYD_NO_MAX_AGE}.get(max_age_ms, max_age_ms)
+            options = ffi.new(
+                "seyd_message_options *",
+                {
+                    "delivery": int(Delivery(delivery)),
+                    "max_message_bytes": max_message_bytes,
+                    "retain": retain,
+                    "max_age_ms": age,
+                },
+            )
+            _check(
+                lib.seyd_channel_set_message_options(self._agent, channel.id, options)
+            )
         self._channels.append(channel)
         return channel
 
@@ -288,11 +348,14 @@ class Agent:
     def push_message(self, channel: Channel | int, data: bytes | str | Mapping) -> None:
         """Send a message on a sensor channel to every pilot. Never blocks.
 
-        The newest message counts. A small one that is lost is not sent again;
-        one over about 1 kB takes longer, and is skipped if a newer one is
-        ready before its turn. The most is 1 MiB; a larger one is dropped with
-        a warning in the log. Channels where every message must arrive
-        cannot be declared from Python yet.
+        On a `Delivery.LATEST` channel the newest message counts: a small one that
+        is lost is not sent again, and one over about 1 kB takes longer and is
+        skipped if a newer one is ready before its turn. On a `Delivery.EVERY`
+        channel each one arrives while the session lives, and ``on_message_gap``
+        reports those that did not.
+
+        Raises `MessageTooLarge`, with nothing sent, for one over the channel's
+        `max_message_bytes`.
 
         `dict` is encoded as JSON and `str` as UTF-8, since that is what almost
         every sensor channel carries.
@@ -385,6 +448,14 @@ class Agent:
         def nat_report(user, payload):
             if self.on_nat_report:
                 self.on_nat_report(json.loads(_str(payload)))
+
+        @cb("void(void *, char *, uint8_t, uint32_t, char *)")
+        def message_gap(user, session_id, channel, missed, reason):
+            if self.on_message_gap:
+                self.on_message_gap(_str(session_id), channel, missed, _str(reason))
+
+        # Set with a call of its own: `seyd_callbacks` cannot grow (ADR 0004).
+        self._message_gap = message_gap
 
         self._callback_keepalive = keep
         return ffi.new(
