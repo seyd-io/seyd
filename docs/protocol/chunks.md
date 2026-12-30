@@ -15,8 +15,9 @@ Application channels are 1..255, declared by the agent in `welcome` and
 | `sensor` | agent → pilot | datagrams, `n=1,k=0` per message | one message per datagram, `frame_id` = per-channel sequence |
 | `command` | pilot → agent | datagrams, `n=1,k=0` per message | same framing; pilot fills `send_ts` |
 
-Reliable stream-carried kinds are defined in PLAN.md and are not part of this
-milestone.
+Messages carried on one-way streams (larger than a datagram, or that must
+arrive) are ADR 0013. The transport can carry the streams; no channel uses them
+yet.
 
 ## Video frames and FEC blocks
 

@@ -10,7 +10,8 @@ WebTransport spike check: real Chrome ↔ seyd-transport echo server.
 Starts examples/wt-server, drives headless Chrome over the DevTools Protocol
 (plain WebSocket, no puppeteer — same approach as tools/cdp.py), opens
 a WebTransport session pinned by serverCertificateHashes, sends 20 datagrams
-and 3 control lines, and asserts every echo returns. Prints datagram RTT.
+and 3 control lines, then one-way streams (small, 1 MB, and one reset half
+way, in each direction), and asserts every echo returns. Prints datagram RTT.
 """
 import asyncio, functools, http.server, json, os, shutil, socketserver, subprocess
 import sys, tempfile, threading, urllib.request
@@ -73,8 +74,35 @@ window.result = null;
       }
     })();
     await Promise.race([readLines, new Promise(r => setTimeout(r, 3000))]);
+    // one-way streams (ADR 0013): a small one, a 1 MB one and one reset half way
+    const big = new Uint8Array(1_000_000).map((_, i) => (i * 31) & 255);
+    const back = [];
+    let aborted = 0;
+    const incoming = wt.incomingUnidirectionalStreams.getReader();
+    const readStreams = (async () => {
+      while (back.length < 3 || aborted < 3) {
+        const { value: s, done } = await incoming.read();
+        if (done) break;
+        try { back.push(new Uint8Array(await new Response(s).arrayBuffer())); }
+        catch { aborted++; }
+      }
+    })();
+    const small = (await wt.createUnidirectionalStream()).getWriter();
+    await small.write(new TextEncoder().encode('small')); await small.close();
+    const large = (await wt.createUnidirectionalStream()).getWriter();
+    await large.write(big); await large.close();
+    const half = (await wt.createUnidirectionalStream()).getWriter();
+    await half.write(new TextEncoder().encode('never whole'));
+    await new Promise(r => setTimeout(r, 200));
+    await half.abort().catch(() => {});
+    await Promise.race([readStreams, new Promise(r => setTimeout(r, 5000))]);
+    const texts = back.filter(b => b.length < 100).map(b => new TextDecoder().decode(b)).sort();
+    const bigBack = back.find(b => b.length > 100);
+    const streams = { small: texts.includes('small'), reset: texts.includes('reset'),
+      large: !!bigBack && bigBack.length === big.length && bigBack.every((v, i) => v === big[i]), aborted };
+    const streamsOk = streams.small && streams.reset && streams.large && aborted === 3;
     rtts.sort((a, b) => a - b);
-    window.result = { ok: got === 20 && echoes.length === 3, readyMs: tReady, datagramsEchoed: got,
+    window.result = { ok: got === 20 && echoes.length === 3 && streamsOk, streams, readyMs: tReady, datagramsEchoed: got,
       rttMs: { min: rtts[0], median: rtts[Math.floor(rtts.length / 2)], max: rtts[rtts.length - 1] },
       echoes, maxDatagramSize: wt.datagrams.maxDatagramSize };
     wt.close();

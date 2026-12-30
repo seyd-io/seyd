@@ -12,6 +12,7 @@
 //! space instead of letting quinn evict older datagrams.
 
 use crate::session::{split_prefix, varint, ControlReader, ControlWriter, Session};
+use crate::stream::{Rx, StreamReceiver, MAX_INBOUND};
 use bytes::{Buf, Bytes};
 use h3::ext::Protocol;
 use h3_webtransport::server::{AcceptedBi, WebTransportSession};
@@ -78,12 +79,14 @@ pub(crate) async fn serve(
 
         let (dg_tx, dg_rx) = mpsc::channel::<Bytes>(1024);
         let (ctl_tx, ctl_rx) = oneshot::channel::<(ControlReader, ControlWriter)>();
+        let (st_tx, st_rx) = mpsc::channel::<StreamReceiver>(MAX_INBOUND);
         let session = Session::new(
             id,
             conn.clone(),
             prefix,
             dg_rx,
             ctl_rx,
+            st_rx,
             send_buffer_capacity,
         );
 
@@ -110,33 +113,64 @@ pub(crate) async fn serve(
             }
         });
 
-        // Streams: the first bidi stream is the control stream; the session
-        // object stays alive here for as long as the connection does.
+        // Streams: the first bidi stream is the control stream, one-way ones
+        // carry messages; the session object stays alive here for as long as
+        // the connection does.
         tokio::spawn(async move {
             let mut ctl_tx = Some(ctl_tx);
+            // Both futures poll the same h3 connection, and only the last one
+            // polled is woken. So one task drives both, neither is dropped
+            // half way, and bidi goes first: polling it may be what moves a
+            // one-way stream to where `accept_uni` finds it.
+            let mut next_bi = Box::pin(wt.accept_bi());
+            let mut next_uni = Box::pin(wt.accept_uni());
             loop {
-                match wt.accept_bi().await {
-                    Ok(Some(AcceptedBi::BidiStream(_sid, bidi))) => {
-                        if let Some(tx) = ctl_tx.take() {
-                            let (r, w) = tokio::io::split(bidi);
-                            let reader: ControlReader = tokio::io::BufReader::new(Box::new(r));
-                            let writer: ControlWriter = Box::new(w);
-                            let _ = tx.send((reader, writer));
-                        } else {
-                            tracing::debug!(session = id, "extra bidi stream ignored");
+                tokio::select! {
+                    biased;
+                    bi = &mut next_bi => {
+                        next_bi.set(wt.accept_bi());
+                        match bi {
+                            Ok(Some(AcceptedBi::BidiStream(_sid, bidi))) => {
+                                if let Some(tx) = ctl_tx.take() {
+                                    let (r, w) = tokio::io::split(bidi);
+                                    let reader: ControlReader =
+                                        tokio::io::BufReader::new(Box::new(r));
+                                    let writer: ControlWriter = Box::new(w);
+                                    let _ = tx.send((reader, writer));
+                                } else {
+                                    tracing::debug!(session = id, "extra bidi stream ignored");
+                                }
+                            }
+                            Ok(Some(AcceptedBi::Request(_req, mut s))) => {
+                                let resp = http::Response::builder()
+                                    .status(StatusCode::NOT_FOUND)
+                                    .body(())
+                                    .unwrap();
+                                let _ = s.send_response(resp).await;
+                            }
+                            Ok(None) => break,
+                            Err(e) => {
+                                tracing::debug!(session = id, "session stream loop ended: {e}");
+                                break;
+                            }
                         }
                     }
-                    Ok(Some(AcceptedBi::Request(_req, mut s))) => {
-                        let resp = http::Response::builder()
-                            .status(StatusCode::NOT_FOUND)
-                            .body(())
-                            .unwrap();
-                        let _ = s.send_response(resp).await;
-                    }
-                    Ok(None) => break,
-                    Err(e) => {
-                        tracing::debug!(session = id, "session stream loop ended: {e}");
-                        break;
+                    uni = &mut next_uni => {
+                        next_uni.set(wt.accept_uni());
+                        match uni {
+                            // Dropping a stream tells the pilot to stop sending.
+                            Ok(Some((_sid, s))) => {
+                                let s = StreamReceiver(Rx::Quic(Box::new(s)));
+                                if st_tx.try_send(s).is_err() {
+                                    tracing::debug!(session = id, "one-way stream refused");
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(e) => {
+                                tracing::debug!(session = id, "session stream loop ended: {e}");
+                                break;
+                            }
+                        }
                     }
                 }
             }

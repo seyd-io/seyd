@@ -6,8 +6,8 @@
 //! What this crate owns: sockets it is *handed* (never binds its own — STUN and
 //! hole-punch probes go out of the same socket QUIC uses), certificates pinned
 //! by `serverCertificateHashes`, the accept loop, and a [`Session`] per
-//! WebTransport session with datagrams, the pilot-opened control stream, and
-//! path statistics. It knows nothing about chunks, FEC or channels.
+//! WebTransport session with datagrams, the pilot-opened control stream, one-way
+//! streams in both directions, and path statistics. It knows nothing about chunks, FEC or channels.
 //!
 //! A [`Session`] is normally a WebTransport session over QUIC. When no direct
 //! path connected, the same type can be backed by the cloud relay (`relay`,
@@ -24,6 +24,7 @@ mod endpoint;
 mod prober;
 pub mod relay;
 pub mod session;
+mod stream;
 mod webtransport;
 
 pub use cert::Cert;
@@ -31,3 +32,4 @@ pub use endpoint::{Congestion, Endpoint, TransportConfig};
 pub use prober::Prober;
 pub use session as control;
 pub use session::{ControlReader, ControlWriter, PathStats, SendError, Session, SessionKind};
+pub use stream::{StreamClosed, StreamReceiver, StreamSender};
