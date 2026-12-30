@@ -478,7 +478,8 @@ begins with compiling Rust.
     command message has to fit one datagram, and the `reliable` option is
     accepted but has no effect. Split and reassemble larger messages, and
     carry must-arrive messages on a QUIC stream of their own so they never
-    hold up video. Wire format, so **ADR first**. *Done when* a 1 MB map and a
+    hold up video. Wire format, so ADR first: **ADR 0013, proposed
+    2026-12-30**, waiting for the owner's review. *Done when* a 1 MB map and a
     must-arrive mode switch both cross a 5 % loss link while a video stream's
     frame interval stays unchanged, from every SDK.
 32. **Install in one line.** Pulls the packaging half of item 17 forward:
