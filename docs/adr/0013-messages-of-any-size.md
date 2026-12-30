@@ -54,9 +54,14 @@ never be replayed to a robot.
 ### 2. Small and `latest` stays a datagram; everything else is a stream
 
 - **`latest`, fits in one datagram:** exactly as today, byte for byte.
-- **`latest`, too large:** one unidirectional QUIC stream per message. When a
-  newer message on the channel is ready to send, an unfinished older one is
-  reset. The receiver delivers whole messages only, and drops one that is older
+- **`latest`, too large** (over 1,350 bytes, or over what the path takes): one
+  unidirectional QUIC stream per message. The sender holds only the newest
+  waiting message; the one being sent is allowed to finish. It is reset only
+  when a newer message has gone as a datagram, because the receiver would then
+  drop it anyway. (First written as "a newer message resets an unfinished older
+  one"; changed in step 3. A channel that produces faster than its budget,
+  which a laser scanner easily does, would then never deliver anything.) The
+  receiver delivers whole messages only, and drops one that is older
   than the newest delivered. Sequence numbers are shared with the datagrams, so
   a channel may mix sizes. (On an `every` channel they count from 1 in each
   session, so that the first message already shows whether any are missing.)
@@ -82,6 +87,13 @@ profile's bitrate ceiling**, with a floor of 100 kbps. It follows the controller
 down when the link narrows. While video is queued, streams wait. The video's
 own target is reduced by what streams actually use, so the two together stay
 inside the ceiling the customer set.
+
+Two limits to that, settled in step 3. The controller subtracts the most that
+messages used in any of the last 5 s, and only asks the encoder for a move of
+10 % or more, so a rare message does not make the picture swing. And a wait for
+the video queue ends after 200 ms, so that messages still crawl on a link that
+is always full. What a pilot sends is not budgeted: there is no video in that
+direction.
 
 At `balanced` that is 600 kbps: a 50 kB scan takes 0.7 s and a 1 MB map about
 13 s. That is slow by choice. A robot with no video channel has nothing to
@@ -193,7 +205,7 @@ video running:
 1. Streams in `seyd-transport` and the relay, with tests, unused. *Done.*
 2. `every` from robot to pilot and back, with limits and gap events, and the
    `delivery` and `max_message_bytes` keys in `seydd` and Rust. *Done.*
-3. Large `latest` messages, the budget and the controller change.
+3. Large `latest` messages, the budget and the controller change. *Done.*
 4. `retain`, `max_age_ms`, and the TCP input and output in `seydd`.
 5. C and Python, then the five checks above.
 

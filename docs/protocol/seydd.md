@@ -160,9 +160,14 @@ one sensor message to every connected pilot.
 makes each message arrive, once and in order, while the session lives;
 `"latest"`, the default, does not send a lost message again. Never use `every`
 for motion. `max_message_bytes` is at most 65507, one UDP datagram; the pilot is
-told the limit and refuses a larger command. A sensor message over the limit,
-or over one QUIC datagram (about 1 kB) on a `latest` channel, is dropped and
-the first one is logged.
+told the limit and refuses a larger command. A sensor message over the limit is
+dropped and the first one is logged. The same goes for one over a QUIC datagram
+(about 1 kB) while a pilot older than ADR 0013 is connected; the others get it.
+
+`message_share` under `[agent]`, 20 by default, is how many percent of the
+bitrate messages may use beside video: those on `every` channels and those too
+large for a datagram. The rate is per session, at least 100 kbps, follows the
+link down, and is everything when there is no video channel.
 
 `message-gap` on the publisher-control port says that messages on an `every`
 channel are missing and will not come. `skipped`: commands the pilot gave up on.
@@ -189,12 +194,13 @@ object per datagram, fire-and-forget:
 `video-config` is sent once at start (`reason: "profile"`), whenever the QoS
 profile changes (`"pilot-request"`), and whenever the closed-loop controller
 (PLAN.md §1.3, `seyd-qos::abr`) moves the request inside the ceiling
-(`"abr-down"`, `"abr-up"`). `maxBitrateKbps` is the *current* request — never
+(`"abr-down"`, `"abr-up"`). The request also goes down while messages use part
+of the bitrate (ADR 0013), and up again after. `maxBitrateKbps` is the *current* request — never
 above the profile ceiling, never below 25 % of it; `suggestedFps` is non-zero
 only when the request is at the floor and the link is still congested. Seyd's
 own FEC rates move with it and are visible in `agent-stats` as
 `abr_bitrate_kbps`, `abr_ceiling_kbps`, `abr_fec_delta`, `abr_fec_key`,
-`abr_reason` (`steady|loss|latency|backlog|residual|recover|fec-down`).
+`abr_reason` (`steady|loss|latency|backlog|residual|recover|fec-down|messages`).
 
 **Keyframes are on demand (ADR 0009).** `maxGopMs` is the longest the
 publisher may go without a full recovery point — an IDR, or a completed

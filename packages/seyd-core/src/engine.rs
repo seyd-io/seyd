@@ -8,7 +8,7 @@
 use crate::auth::TokenVerifier;
 use crate::channels::{ChannelKind, ChannelSpec, Delivery};
 use crate::control::{encode_line, FromPilot, ToPilot};
-use crate::messages::{self, GapReason, LastSeen, MessageError, Outbox};
+use crate::messages::{self, Budget, GapReason, LastSeen, MessageError, Outbox, Slot};
 use crate::packer::{self, FrameParams};
 use bytes::Bytes;
 use seyd_qos::abr::{AbrController, Sample as AbrSample};
@@ -17,7 +17,7 @@ use seyd_qos::Profile;
 use seyd_transport::{Endpoint, SendError, Session};
 use seyd_wire::v2::{ChunkHeader, FrameMeta};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Notify};
@@ -102,6 +102,9 @@ pub struct EngineConfig {
     /// Verifies the session token in every pilot's `hello` (ADR 0012). `None`
     /// admits any pilot the cloud announced, token or not: development only.
     pub auth: Option<Arc<TokenVerifier>>,
+    /// How much of the bitrate messages on streams may use beside video, in
+    /// percent (ADR 0013).
+    pub message_share: u32,
 }
 
 #[derive(Default, Debug)]
@@ -142,6 +145,9 @@ struct SessionState {
     backlog_since: Mutex<Option<Instant>>,
     /// The `every` sensor channels, for a pilot that can read streams.
     outboxes: HashMap<u8, Outbox>,
+    /// The `latest` ones, for messages too large for a datagram.
+    slots: HashMap<u8, Slot>,
+    budget: Budget,
 }
 
 #[derive(Default)]
@@ -161,6 +167,7 @@ struct PilotSample {
 }
 
 struct AbrView {
+    message_kbps: u32,
     bitrate_kbps: u32,
     fec: (u32, u32),
     reason: &'static str,
@@ -179,6 +186,8 @@ struct AbrState {
     loss_pct: Option<f64>,
     loss_pilot_pct: Option<f64>,
     last_keyframe_sent: Option<Instant>,
+    /// What messages on streams used over the last second, the busiest session.
+    message_kbps: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -419,6 +428,9 @@ struct RecoveryState {
     rung_since: Instant,
 }
 
+/// Messages get this much however narrow the link is.
+const MIN_MESSAGE_KBPS: u32 = 100;
+
 struct Inner {
     cfg: EngineConfig,
     profile: RwLock<&'static Profile>,
@@ -428,7 +440,9 @@ struct Inner {
     pending: Mutex<HashMap<String, Pending>>,
     pending_notify: Notify,
     frame_ids: HashMap<u8, AtomicU16>,
-    seqs: HashMap<u8, AtomicU16>,
+    seqs: HashMap<u8, AtomicU32>,
+    /// What messages on streams may use, per session.
+    message_kbps: Arc<AtomicU32>,
     counters: Counters,
     events: mpsc::Sender<Event>,
     /// Per channel: the state of the recovery ladder.
@@ -461,6 +475,22 @@ impl Inner {
         seyd_qos::abr::effective_ceiling_kbps(profile, self.publisher_max_kbps(channel))
     }
 
+    /// Set what messages may use of a link that carries `link_kbps`. Without
+    /// video there is nothing to protect.
+    fn share_with_messages(&self, link_kbps: u32) {
+        let video = self
+            .cfg
+            .channels
+            .iter()
+            .any(|c| c.kind == ChannelKind::Video);
+        let kbps = if video {
+            (link_kbps * self.cfg.message_share.min(100) / 100).max(MIN_MESSAGE_KBPS)
+        } else {
+            link_kbps
+        };
+        self.message_kbps.store(kbps, Ordering::Relaxed);
+    }
+
     /// The profile's `video-config`, never asking for more than the channel's
     /// publisher can produce.
     fn publisher_config(&self, profile: &Profile, channel: u8, reason: &str) -> serde_json::Value {
@@ -486,7 +516,7 @@ impl Engine {
         let seqs = cfg
             .channels
             .iter()
-            .map(|c| (c.id, AtomicU16::new(0)))
+            .map(|c| (c.id, AtomicU32::new(0)))
             .collect();
         let profile = cfg.profile;
         // Only channels that actually declared a ladder get an entry, so a
@@ -531,6 +561,7 @@ impl Engine {
             pending_notify: Notify::new(),
             frame_ids,
             seqs,
+            message_kbps: Arc::default(),
             counters: Counters::default(),
             events,
             last_recovery: Mutex::new(HashMap::new()),
@@ -551,8 +582,10 @@ impl Engine {
                 loss_pct: None,
                 loss_pilot_pct: None,
                 last_keyframe_sent: None,
+                message_kbps: 0,
             }),
         });
+        inner.share_with_messages(initial_ceiling_kbps);
         let engine = Engine { inner };
         tokio::spawn(engine.clone().frame_sender());
         tokio::spawn(engine.clone().abr_loop());
@@ -690,6 +723,7 @@ impl Engine {
             abr.controllers.clear();
             abr.fec = (profile.fec_delta_pct, profile.fec_key_pct);
             abr.bitrate_kbps = self.inner.ceiling_kbps(profile, 0);
+            self.inner.share_with_messages(abr.bitrate_kbps);
             abr.reason = "steady";
         }
         for c in self
@@ -816,30 +850,56 @@ impl Engine {
         // The header has 16 bits for the length; no path takes even that much.
         let fits = u16::try_from(payload.len()).is_ok();
         let seq = self.inner.seqs[&channel].fetch_add(1, Ordering::Relaxed);
-        let (mut sent, mut refused) = (false, !fits);
-        if fits {
-            let dg = packer::pack_message(channel, seq, now, payload);
-            for s in &by_datagram {
-                match s.transport.send_datagram(dg.clone()) {
-                    Ok(()) => sent = true,
-                    Err(SendError::TooLarge) => refused = true,
-                    Err(SendError::Blocked | SendError::Closed) => {}
+        let dg = fits.then(|| packer::pack_message(channel, seq as u16, now, payload));
+        let (mut sent, mut refused) = (false, false);
+        for s in &by_datagram {
+            let slot = s.slots.get(&channel);
+            let result = match &dg {
+                Some(_) if slot.is_some() && payload.len() > messages::MAX_IN_DATAGRAM => {
+                    Err(SendError::TooLarge)
                 }
+                Some(dg) => s.transport.send_datagram(dg.clone()),
+                None => Err(SendError::TooLarge),
+            };
+            match (result, slot) {
+                (Ok(()), slot) => {
+                    sent = true;
+                    if let Some(slot) = slot {
+                        slot.supersede();
+                    }
+                }
+                (Err(SendError::TooLarge), Some(slot)) => slot.put(seq, now, payload),
+                (Err(SendError::TooLarge), None) => refused = true,
+                (Err(SendError::Blocked | SendError::Closed), _) => {}
             }
-            if sent {
-                // Counted once (not per session): the pilot pairs its own
-                // datagram count with `chunks_sent` to measure true loss, and it
-                // receives sensor datagrams on the same socket as video chunks.
-                // Messages on streams stay out of it for the same reason.
-                let c = &self.inner.counters;
-                c.chunks_sent.fetch_add(1, Ordering::Relaxed);
-                c.bytes_sent.fetch_add(dg.len() as u64, Ordering::Relaxed);
-            }
+        }
+        if let (true, Some(dg)) = (sent, dg) {
+            // Counted once (not per session): the pilot pairs its own
+            // datagram count with `chunks_sent` to measure true loss, and it
+            // receives sensor datagrams on the same socket as video chunks.
+            // Messages on streams stay out of it for the same reason.
+            let c = &self.inner.counters;
+            c.chunks_sent.fetch_add(1, Ordering::Relaxed);
+            c.bytes_sent.fetch_add(dg.len() as u64, Ordering::Relaxed);
         }
         if refused {
             return Err(too_large);
         }
         Ok(())
+    }
+
+    /// A place for the newest large message of each `latest` sensor channel.
+    fn slots(&self, streams: u8) -> HashMap<u8, Slot> {
+        if streams == 0 {
+            return HashMap::new();
+        }
+        self.inner
+            .cfg
+            .channels
+            .iter()
+            .filter(|c| c.kind == ChannelKind::Sensor && c.delivery == Delivery::Latest)
+            .map(|c| (c.id, Slot::new(c.id)))
+            .collect()
     }
 
     /// A queue per `every` sensor channel, for a pilot that reads streams. An
@@ -848,14 +908,18 @@ impl Engine {
         if streams == 0 {
             return HashMap::new();
         }
-        self.every(ChannelKind::Sensor)
+        self.inner
+            .cfg
+            .channels
+            .iter()
+            .filter(|c| c.kind == ChannelKind::Sensor && c.delivery == Delivery::Every)
             .map(|c| (c.id, Outbox::new(c.id, c.message_limit())))
             .collect()
     }
 
-    fn every(&self, kind: ChannelKind) -> impl Iterator<Item = &ChannelSpec> {
+    fn commands(&self) -> impl Iterator<Item = &ChannelSpec> {
         let all = self.inner.cfg.channels.iter();
-        all.filter(move |c| c.kind == kind && c.delivery == Delivery::Every)
+        all.filter(|c| c.kind == ChannelKind::Command)
     }
 
     fn gap(&self, st: &SessionState, channel: u8, missed: u32, reason: GapReason) {
@@ -870,7 +934,7 @@ impl Engine {
 
     /// Accept the driver's command streams until the session ends; aborting it
     /// aborts every reader, so nothing arrives after `SessionEnded`.
-    async fn read_commands(self, st: Arc<SessionState>) {
+    async fn read_commands(self, st: Arc<SessionState>, last: LastSeen) {
         let Some(mut streams) = st.transport.take_streams() else {
             return;
         };
@@ -879,8 +943,7 @@ impl Engine {
         }
         // One stream per channel at a time, and room for a replacement to
         // arrive before the one it replaces is seen to be reset.
-        let most = 2 * self.every(ChannelKind::Command).count();
-        let last = LastSeen::default();
+        let most = 2 * self.commands().count();
         let mut readers = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
@@ -905,7 +968,7 @@ impl Engine {
         let Some(id) = messages::read_channel(&mut stream).await else {
             return;
         };
-        let Some(ch) = self.every(ChannelKind::Command).find(|c| c.id == id) else {
+        let Some(ch) = self.commands().find(|c| c.id == id) else {
             tracing::debug!(channel = id, "stream for a channel that takes none");
             return;
         };
@@ -914,11 +977,15 @@ impl Engine {
             // Held until the host has the command, so two streams of one
             // channel cannot hand theirs over in the wrong order.
             let mut last = last.lock().await;
-            let seen = last.entry(id).or_default();
-            let Some(missed) = messages::skipped(*seen, m.seq) else {
+            let seen = last.get(&id).copied();
+            let missed = match ch.delivery {
+                Delivery::Every => messages::skipped(seen.unwrap_or(0), m.seq),
+                Delivery::Latest => messages::newer(seen, m.seq).then_some(0),
+            };
+            let Some(missed) = missed else {
                 continue;
             };
-            *seen = m.seq;
+            last.insert(id, m.seq);
             if missed > 0 {
                 self.gap(&st, id, missed, GapReason::Skipped);
             }
@@ -1179,6 +1246,8 @@ impl Engine {
             last_keyframe: Mutex::new(None),
             backlog_since: Mutex::new(None),
             outboxes: self.outboxes(streams),
+            slots: self.slots(streams),
+            budget: Budget::new(self.inner.message_kbps.clone()),
         });
         if let Err(reason) = self.admit(tid, state.clone()) {
             return refuse(&transport, &mut writer, &remote, reason).await;
@@ -1223,9 +1292,13 @@ impl Engine {
             }
         });
 
+        // The newest command seen on each channel, by datagram or stream.
+        let last = LastSeen::default();
+
         // Datagram task: command channels from the driver.
         let engine = self.clone();
         let st = state.clone();
+        let newest = last.clone();
         let dg_task = tokio::spawn(async move {
             let Some(mut rx) = st.transport.take_datagrams() else {
                 return;
@@ -1246,6 +1319,15 @@ impl Engine {
                 if ch.kind != ChannelKind::Command || st.role != Role::Driver {
                     continue;
                 }
+                // Held until the host has it, as for streams.
+                let mut last = newest.lock().await;
+                if ch.delivery == Delivery::Latest {
+                    let seq = u32::from(h.frame_id);
+                    if !messages::newer(last.get(&ch.id).copied(), seq) {
+                        continue; // overtaken by a newer one
+                    }
+                    last.insert(ch.id, seq);
+                }
                 let _ = engine
                     .inner
                     .events
@@ -1257,20 +1339,22 @@ impl Engine {
             }
         });
 
-        // Message tasks: `every` sensor channels out, `every` commands in.
+        // Message tasks: sensor messages out on streams, commands in.
         let outbox_task = {
             let st = state.clone();
             tokio::spawn(async move {
-                let mut writers = tokio::task::JoinSet::new();
-                let ids: Vec<u8> = st.outboxes.keys().copied().collect();
-                for ch in ids {
-                    let st = st.clone();
-                    writers.spawn(async move { st.outboxes[&ch].run(&st.transport).await });
-                }
-                while writers.join_next().await.is_some() {}
+                let every = st
+                    .outboxes
+                    .values()
+                    .map(|o| o.run(&st.transport, &st.budget));
+                let latest = st.slots.values().map(|o| o.run(&st.transport, &st.budget));
+                tokio::join!(
+                    futures_util::future::join_all(every),
+                    futures_util::future::join_all(latest)
+                );
             })
         };
-        let inbox_task = tokio::spawn(self.clone().read_commands(state.clone()));
+        let inbox_task = tokio::spawn(self.clone().read_commands(state.clone(), last.clone()));
 
         // Stats task: 1 Hz agent-stats.
         let engine = self.clone();
@@ -1284,6 +1368,7 @@ impl Engine {
                 let abr = {
                     let a = engine.inner.abr.lock().unwrap();
                     AbrView {
+                        message_kbps: a.message_kbps,
                         bitrate_kbps: a.bitrate_kbps,
                         fec: a.fec,
                         reason: a.reason,
@@ -1303,7 +1388,7 @@ impl Engine {
                     "rtt_ms": p.rtt_ms, "min_rtt_ms": p.min_rtt_ms, "cwnd": p.cwnd,
                     "delivery_kbps": p.delivery_kbps, "lost_packets": p.lost_packets, "mtu": p.current_mtu,
                     "abr_bitrate_kbps": abr.bitrate_kbps, "abr_ceiling_kbps": engine.ceiling_kbps(0),
-                    "abr_fec_delta": abr.fec.0, "abr_fec_key": abr.fec.1, "abr_reason": abr.reason,
+                    "abr_fec_delta": abr.fec.0, "abr_fec_key": abr.fec.1, "abr_reason": abr.reason, "message_kbps": abr.message_kbps,
                     "abr_loss_pct": abr.loss_pct.map(|x| (x * 10.0).round() / 10.0),
                     "abr_loss_pilot_pct": abr.loss_pilot_pct.map(|x| (x * 10.0).round() / 10.0),
                 });
@@ -1490,6 +1575,8 @@ impl Engine {
                         Some(sample.pilot_chunk_loss_pct.map_or(l, |x: f64| x.max(l)));
                 }
                 loss_pilot = loss_pilot.max(ps.loss_pilot_pct.unwrap_or(0.0));
+                let kbps = (st.budget.take_used() / 125) as u32; // over the last second
+                sample.message_kbps = sample.message_kbps.max(kbps);
             }
             let mut abr = self.inner.abr.lock().unwrap();
             sample.keyframe_just_sent = abr
@@ -1499,6 +1586,7 @@ impl Engine {
             abr.loss_pilot_pct = Some(loss_pilot);
             sample.frames_dropped_backlog_delta = backlog_total.saturating_sub(abr.prev_backlog);
             abr.prev_backlog = backlog_total;
+            abr.message_kbps = sample.message_kbps;
             let video_channels: Vec<u8> = self
                 .inner
                 .cfg
@@ -1540,6 +1628,11 @@ impl Engine {
                     min_rtt = sample.min_rtt_ms,
                     "abr"
                 );
+            }
+
+            // Messages follow the link down, and back up (ADR 0013).
+            if let Some(link) = abr.controllers.values().map(|c| c.link_kbps()).min() {
+                self.inner.share_with_messages(link);
             }
 
             // Which encoding those bits buy (ADR 0008). Stepped every tick and
@@ -1922,6 +2015,21 @@ mod admission_tests {
     type Ws = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
     fn engine(auth: Option<Arc<TokenVerifier>>, max: usize) -> (Engine, mpsc::Receiver<Event>) {
+        engine_with(auth, max, true)
+    }
+
+    /// Without a video channel nothing holds messages back but this figure.
+    fn unhurried(kbps: u32) -> (Engine, mpsc::Receiver<Event>) {
+        let (e, rx) = engine_with(None, 4, false);
+        e.inner.message_kbps.store(kbps, Ordering::Relaxed);
+        (e, rx)
+    }
+
+    fn engine_with(
+        auth: Option<Arc<TokenVerifier>>,
+        max: usize,
+        video: bool,
+    ) -> (Engine, mpsc::Receiver<Event>) {
         let ch = |id, kind, name: &str| ChannelSpec {
             id,
             kind,
@@ -1939,7 +2047,10 @@ mod admission_tests {
         };
         Engine::new(EngineConfig {
             channels: vec![
-                ch(1, ChannelKind::Video, "cam"),
+                match video {
+                    true => ch(1, ChannelKind::Video, "cam"),
+                    false => ch(1, ChannelKind::Sensor, "cam"),
+                },
                 ch(2, ChannelKind::Command, "drive"),
                 ch(3, ChannelKind::Sensor, "position"),
                 every(ch(4, ChannelKind::Sensor, "log")),
@@ -1950,6 +2061,7 @@ mod admission_tests {
             recovery_ladder: true,
             chunk_len: 1000,
             auth,
+            message_share: 20,
         })
     }
 
@@ -2269,6 +2381,11 @@ mod admission_tests {
         let too_large = |channel, len| Err(MessageError::TooLarge { channel, len });
         let over = crate::channels::DEFAULT_MAX_MESSAGE_BYTES as usize + 1;
         assert_eq!(e.push_message(4, &vec![0; over]), too_large(4, over));
+        assert_eq!(e.push_message(3, &vec![0; over]), too_large(3, over));
+        // One over a datagram has no way to an older pilot, and that is said.
+        e.expect_pilot("old", Role::Observer);
+        let mut old = pilot(&e, 2, "old", None).await;
+        assert_eq!(outcome(&mut old).await, "observer");
         assert_eq!(e.push_message(3, &[0; 70_000]), too_large(3, 70_000));
         assert_eq!(
             e.push_message(2, b"x"),
@@ -2323,7 +2440,7 @@ mod admission_tests {
             &mut drv,
             1,
             0,
-            &[vec![1, 2], message(1, b"motion")].concat(),
+            &[vec![1, 4], message(1, b"not a command")].concat(),
         )
         .await;
         piece(
@@ -2338,7 +2455,7 @@ mod admission_tests {
 
     #[tokio::test]
     async fn a_pilot_that_stops_reading_loses_its_queue_and_nobody_elses() {
-        let (e, mut rx) = engine(None, 4);
+        let (e, mut rx) = unhurried(10_000_000);
         let _stuck = stream_pilot(&e, 1, "stuck", Role::Observer).await;
         let mut fine = stream_pilot(&e, 2, "fine", Role::Observer).await;
         let reader = tokio::spawn(async move {
@@ -2400,11 +2517,114 @@ mod admission_tests {
         session.close(0, "gone");
         session.closed().await;
         let o = Outbox::new(4, 1000);
+        let budget = Budget::new(Arc::new(AtomicU32::new(1000)));
         o.push(0, b"one");
         o.push(0, b"two");
-        let run = tokio::time::timeout(Duration::from_secs(5), o.run(&session));
+        let run = tokio::time::timeout(Duration::from_secs(5), o.run(&session, &budget));
         run.await.expect("the writer stops with the session");
         o.push(0, b"three");
         assert_eq!(o.undelivered(), 3);
+    }
+
+    /// Every `latest` message on a stream that ends well, as (seq, payload).
+    async fn next_large(ws: &mut Ws) -> (u32, Vec<u8>) {
+        let mut open: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
+        loop {
+            let f = frame(ws, 3).await;
+            let data = open.entry(f[..4].to_vec()).or_default();
+            data.extend_from_slice(&f[5..]);
+            if f[4] & 1 != 0 {
+                assert_eq!(data[..2], [1, 3]);
+                let len = u32::from_be_bytes(data[10..14].try_into().unwrap()) as usize;
+                assert_eq!(data.len(), 14 + len, "not whole");
+                let seq = u32::from_be_bytes(data[2..6].try_into().unwrap());
+                return (seq, data[14..].to_vec());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn too_much_on_a_latest_channel_arrives_whole_newest_last_and_never_piles_up() {
+        // 8 Mbps offered to a share of 1.6 Mbps, a message of 0.1 s each.
+        let (e, _rx) = unhurried(1_600);
+        let mut ws = stream_pilot(&e, 1, "s", Role::Observer).await;
+        let reader = tokio::spawn(async move {
+            let mut got = Vec::new();
+            while got.last() != Some(&59) {
+                let (seq, data) = next_large(&mut ws).await;
+                assert!(data.len() == 20_000 && data.iter().all(|&b| b == seq as u8));
+                got.push(seq);
+            }
+            got
+        });
+        for i in 0..60u8 {
+            e.push_message(3, &[i; 20_000]).unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let pushed = Instant::now();
+        let got = reader.await.unwrap();
+        assert!(
+            pushed.elapsed() < Duration::from_secs(1),
+            "a queue built up"
+        );
+        assert!(got.windows(2).all(|w| w[0] < w[1]), "{got:?}");
+        // The point of letting one finish: progress under overload.
+        assert!((6..=25).contains(&got.len()), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn a_newer_datagram_overtakes_a_large_message() {
+        let (e, _rx) = unhurried(800);
+        let mut ws = stream_pilot(&e, 1, "s", Role::Observer).await;
+        e.push_message(3, &[1; 200_000]).unwrap(); // two seconds' worth
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        e.push_message(3, b"newer").unwrap();
+        let reset = async {
+            loop {
+                let f = frame(&mut ws, 3).await;
+                assert_eq!(f[4] & 1, 0, "the stale one was delivered");
+                if f[4] & 2 != 0 {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(1), reset)
+            .await
+            .expect("still sending it");
+        e.push_message(3, &[2; 5_000]).unwrap();
+        assert_eq!(next_large(&mut ws).await, (2, vec![2; 5_000]));
+    }
+
+    #[tokio::test]
+    async fn an_overtaken_command_is_dropped() {
+        let (e, mut rx) = engine(None, 4);
+        let mut ws = stream_pilot(&e, 1, "s", Role::Driver).await;
+        let dg = |seq, text: &[u8]| {
+            let mut b = vec![1u8];
+            b.extend_from_slice(&packer::pack_message(2, seq, 0, text));
+            Message::Binary(b.into())
+        };
+        // A large one on a stream, overtaken half way.
+        let large = [vec![1, 2], message(7, &[9; 3000])].concat();
+        piece(&mut ws, 1, 0, &large[..1000]).await;
+        ws.send(dg(8, b"newer")).await.unwrap();
+        assert_eq!(command(event(&mut rx).await), (2, b"newer".to_vec()));
+        piece(&mut ws, 1, 1, &large[1000..]).await;
+        ws.send(dg(6, b"reordered")).await.unwrap();
+        let large = [vec![1, 2], message(9, &[3; 3000])].concat();
+        piece(&mut ws, 2, 1, &large).await;
+        assert_eq!(command(event(&mut rx).await), (2, vec![3; 3000]));
+    }
+
+    #[tokio::test]
+    async fn messages_get_their_share_beside_video_and_all_of_it_without() {
+        let (e, _rx) = engine(None, 4);
+        assert_eq!(e.inner.message_kbps.load(Ordering::Relaxed), 600);
+        e.set_profile(&seyd_qos::LATENCY, "test");
+        assert_eq!(e.inner.message_kbps.load(Ordering::Relaxed), 300);
+        e.inner.share_with_messages(375);
+        assert_eq!(e.inner.message_kbps.load(Ordering::Relaxed), 100);
+        let (e, _rx) = engine_with(None, 4, false);
+        assert_eq!(e.inner.message_kbps.load(Ordering::Relaxed), 3000);
     }
 }

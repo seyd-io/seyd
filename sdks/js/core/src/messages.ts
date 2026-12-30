@@ -1,7 +1,8 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
 // Messages on one-way streams (ADR 0013): the framing, the queue of commands
-// on an `every` channel, and the reader for what the robot sends.
+// on an `every` channel, the newest large one on a `latest` channel, and the
+// reader for what the robot sends.
 // Layout: docs/protocol/chunks.md, "Messages on streams"; the robot's side is
 // packages/seyd-core/src/messages.rs.
 import { ChannelInfo } from './types.js';
@@ -11,6 +12,16 @@ export const MESSAGE_HEADER = 12;
 /** The size limit of a message on a channel that announces none. */
 export const DEFAULT_MAX_MESSAGE_BYTES = 1024 * 1024;
 const MIN_QUEUE_BYTES = 4 * 1024 * 1024;
+
+/** The largest message sent as a datagram when a stream could take it; as on the robot. */
+export const MAX_IN_DATAGRAM = 1350;
+
+/** Whether `seq` is newer on a `latest` channel, by the 16 bits a datagram carries. */
+export function newer(last: number | undefined, seq: number): boolean {
+  if (last === undefined) return true;
+  const d = (seq - last) & 0xffff;
+  return d !== 0 && d < 0x8000;
+}
 
 export function messageLimit(ch: ChannelInfo): number {
   return ch.max_message_bytes || DEFAULT_MAX_MESSAGE_BYTES;
@@ -89,6 +100,52 @@ export class Outbox {
     if (this.stopped) return;
     this.stopped = true;
     this.lose();
+  }
+}
+
+/**
+ * Sends the commands of one `latest` channel that are too large for a datagram.
+ * Holds the newest only; the one being sent is allowed to finish, or a page
+ * that sends faster than the link would never get one through.
+ */
+export class Slot {
+  private waiting: Uint8Array | null = null;
+  private stream: WritableStreamDefaultWriter<Uint8Array> | null = null;
+  private busy = false;
+
+  constructor(private channelId: number, private open: () => Promise<WritableStream<Uint8Array>>) {}
+
+  put(message: Uint8Array): void {
+    this.waiting = message;
+    if (!this.busy) void this.drain();
+  }
+
+  /** A newer one went as a datagram, or the session is over. */
+  supersede(): void {
+    this.waiting = null;
+    this.stream?.abort().catch(() => { /* already over */ });
+  }
+
+  private async drain(): Promise<void> {
+    this.busy = true;
+    while (this.waiting) {
+      try {
+        const w = (await this.open()).getWriter();
+        w.closed.catch(() => { /* seen by the write */ });
+        const m: Uint8Array | null = this.waiting; // what is newest now that there is a stream
+        this.waiting = null;
+        if (!m) { await w.abort(); continue; }
+        this.stream = w;
+        await w.write(new Uint8Array([STREAM_VERSION, this.channelId]));
+        await w.write(m);
+        w.close().catch(() => { /* the session ended */ });
+      } catch {
+        // Superseded, refused, or the session is ending. Never retried.
+        if (!this.stream) this.waiting = null;
+      }
+      this.stream = null;
+    }
+    this.busy = false;
   }
 }
 

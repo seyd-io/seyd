@@ -56,7 +56,14 @@ pub struct AgentConfig {
     /// that moves or a camera that matters. `SEYD_ALLOW_ANONYMOUS_PILOTS=1`
     /// in the environment does the same for any host.
     pub allow_anonymous_pilots: bool,
+    /// How much of the bitrate messages on streams may use while the robot has
+    /// a video channel, in percent (ADR 0013). Never less than 100 kbps. It is
+    /// taken from the video's share only while messages are being sent.
+    pub message_share: u32,
 }
+
+/// The default of [`AgentConfig::message_share`], in percent.
+pub const DEFAULT_MESSAGE_SHARE: u32 = 20;
 
 impl Default for AgentConfig {
     fn default() -> Self {
@@ -75,6 +82,7 @@ impl Default for AgentConfig {
             agent_version: concat!("seyd-core/", env!("CARGO_PKG_VERSION")).into(),
             relay: true,
             allow_anonymous_pilots: false,
+            message_share: DEFAULT_MESSAGE_SHARE,
         }
     }
 }
@@ -193,6 +201,7 @@ impl Agent {
             max_sessions: cfg.max_sessions as usize,
             chunk_len: seyd_wire::v2::DEFAULT_CHUNK_LEN,
             auth,
+            message_share: cfg.message_share,
         });
         tokio::spawn(engine.clone().accept_loop(endpoint.clone()));
 

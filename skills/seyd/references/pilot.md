@@ -115,8 +115,8 @@ Events (`session.on(type, handler)` returns an unsubscribe):
 Methods: `send(channel, payload)` (object → JSON, string → UTF-8,
 `Uint8Array` as is; returns `false` and sends nothing unless `connected` and
 the robot declared that command channel, or when the message is too large:
-about 1 kB on a `latest` channel, `max_message_bytes` on an `every` one, where
-also a full queue and an observer give `false`; observers' other commands are
+over `max_message_bytes`, or about 1 kB to an older robot. On an `every` channel
+a full queue and an observer also give `false`; observers' other commands are
 dropped by the robot). Always check the result of a one-off command, `hasCommandChannel(name)` (hide controls that would do nothing),
 `setQos(profile)`, `requestKeyframe()` (rarely needed; the engine does it on
 unrepairable loss), `close()` (releases the driver slot; call it

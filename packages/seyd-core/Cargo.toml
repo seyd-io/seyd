@@ -27,8 +27,8 @@ thiserror = { workspace = true }
 base64 = "0.22"
 ring = "0.17"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
 
 [dev-dependencies]
 # The admission tests speak the relay's WebSocket to a real session.
 tokio-tungstenite = "0.26"
-futures-util = "0.3"

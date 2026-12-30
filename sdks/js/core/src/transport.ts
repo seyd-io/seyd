@@ -190,12 +190,13 @@ export class RelayTransport implements Transport {
     };
     piece(0, new Uint8Array(0));
     return new WritableStream<Uint8Array>({
-      write: async (data) => {
+      write: async (data, ctl) => {
         for (let i = 0; i < data.length; i += RELAY_PIECE) {
           // A WebSocket has no event for "drained", so look again shortly.
           while (this.ws.readyState === WebSocket.OPEN && this.ws.bufferedAmount > RELAY_STREAM_BUFFERED) {
             await new Promise((r) => setTimeout(r, 5));
           }
+          if (ctl.signal.aborted) return;
           piece(0, data.subarray(i, i + RELAY_PIECE));
         }
       },

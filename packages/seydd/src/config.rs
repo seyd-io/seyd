@@ -63,6 +63,12 @@ pub struct Agent {
     /// `SEYD_ALLOW_ANONYMOUS_PILOTS=1` in the environment does the same.
     #[serde(default)]
     pub allow_anonymous_pilots: bool,
+    /// How much of the bitrate messages may use beside video, in percent, 1 to
+    /// 100. Counts messages on `every` channels and those over about 1 kB. The
+    /// video is asked for that much less while they are being sent. Never less
+    /// than 100 kbps; a robot without a video channel gives messages it all.
+    #[serde(default = "default_message_share")]
+    pub message_share: u32,
     /// One-time enrolment token, redeemed on first start when no credential
     /// exists yet. `SEYD_ENROLMENT_TOKEN` overrides it — prefer the
     /// environment, so a provisioning secret need not be written to disk.
@@ -163,10 +169,13 @@ pub struct Channel {
     pub delivery: Delivery,
     /// The largest message a `sensor` or `command` channel carries, in bytes;
     /// larger ones are refused. 0 (the default) means 65507, which is also the
-    /// most, because the daemon's inputs and outputs are UDP datagrams. A
-    /// `latest` channel is limited to about 1 kB whatever this says.
+    /// most, because the daemon's inputs and outputs are UDP datagrams.
     #[serde(default)]
     pub max_message_bytes: u32,
+}
+
+fn default_message_share() -> u32 {
+    seyd_core::agent::DEFAULT_MESSAGE_SHARE
 }
 
 /// The most payload one UDP datagram over IPv4 can hold.
@@ -243,6 +252,9 @@ impl Config {
         }
         if seyd_qos::get(&self.agent.qos_profile).is_none() {
             anyhow::bail!("unknown qos_profile {:?}", self.agent.qos_profile);
+        }
+        if !(1..=100).contains(&self.agent.message_share) {
+            anyhow::bail!("message_share is a percentage, 1 to 100");
         }
         for c in &self.channels {
             if c.kind == ChannelKind::Video
@@ -355,6 +367,7 @@ mod tests {
             cfg.validate().unwrap_err().to_string()
         };
         assert!(refused("= 4096", "= 65508").contains("65507"));
+        assert!(refused("[agent]", "[agent]\nmessage_share = 0").contains("message_share"));
         let video = "kind = \"video\"\ndelivery = \"every\"";
         assert!(refused("kind  = \"sensor\"", video).contains("video"));
         assert!(toml::from_str::<Config>(&MESSAGES.replace("\"every\"", "\"some\"")).is_err());

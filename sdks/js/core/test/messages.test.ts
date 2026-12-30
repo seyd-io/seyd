@@ -3,7 +3,7 @@
 // Messages that must arrive (ADR 0013): framing, the queue, the relay's streams
 // and what `send` refuses.
 import { afterEach, expect, it, vi } from 'vitest';
-import { encodeStreamMessage, Outbox, readMessages, StreamMessage } from '../src/messages.js';
+import { encodeStreamMessage, newer, Outbox, readMessages, Slot, StreamMessage } from '../src/messages.js';
 import { SeydSession } from '../src/session.js';
 import { RelayTransport } from '../src/transport.js';
 
@@ -72,6 +72,36 @@ it('goes on with a new stream after a refused one, numbered on', async () => {
   expect(second[1]).toEqual(encodeStreamMessage(2, 0, text('b')));
 });
 
+it('a large message on a latest channel finishes, and only the newest of the rest follows', async () => {
+  const streams: { got: Uint8Array[]; end: string }[] = [];
+  let release = () => {};
+  const s = new Slot(6, async () => {
+    const x = { got: [] as Uint8Array[], end: 'open' };
+    streams.push(x);
+    return new WritableStream<Uint8Array>({
+      write: (d) => { x.got.push(d); if (d.length > 2) return new Promise<void>((r) => { release = r; }); },
+      close: () => { x.end = 'closed'; }, abort: () => { x.end = 'reset'; },
+    });
+  });
+  const m = (n: number) => encodeStreamMessage(n, 0, text(`m${n}`));
+  s.put(m(1));
+  await vi.waitFor(() => expect(streams[0]?.got).toHaveLength(2));
+  s.put(m(2)); s.put(m(3));
+  release();
+  await vi.waitFor(() => expect(streams[1]?.got).toHaveLength(2));
+  expect([streams[0].end, streams[0].got[1], streams[1].got[1]]).toEqual(['closed', m(1), m(3)]);
+  s.supersede();
+  release();
+  await vi.waitFor(() => expect(streams[1].end).toBe('reset'));
+  s.put(m(5));
+  await vi.waitFor(() => expect(streams[2]?.got[1]).toEqual(m(5)));
+});
+
+it('knows newer from older across the 16-bit wrap', () => {
+  expect([newer(undefined, 0), newer(65535, 0), newer(65535, 65536), newer(1, 2)]).toEqual([true, true, true, true]);
+  expect([newer(7, 7), newer(0, 65535), newer(65536, 65535)]).toEqual([false, false, false]);
+});
+
 class RelaySocket {
   static OPEN = 1;
   static last: RelaySocket;
@@ -127,6 +157,7 @@ it('send says no instead of losing a message', () => {
     { id: 1, kind: 'command', name: 'drive', codec: 'json', delivery: 'latest' },
     { id: 2, kind: 'command', name: 'mode', codec: 'json', delivery: 'every' },
     { id: 3, kind: 'command', name: 'tiny', codec: 'json', delivery: 'every', max_message_bytes: 4 },
+    { id: 4, kind: 'command', name: 'old', codec: 'json' },
   ];
   const welcome = (role: string) => {
     engine({ t: 'datagram-limit', bytes: 1000 });
@@ -134,7 +165,9 @@ it('send says no instead of losing a message', () => {
     engine({ t: 'state', state: 'connected' });
   };
   welcome('driver');
-  expect([s.send('drive', new Uint8Array(1000)), s.send('drive', new Uint8Array(1001))]).toEqual([true, false]);
+  expect([s.send('drive', new Uint8Array(1 << 20)), s.send('drive', new Uint8Array((1 << 20) + 1))]).toEqual([true, false]);
+  // An older robot declares no delivery and takes datagrams only.
+  expect([s.send('old', new Uint8Array(1000)), s.send('old', new Uint8Array(1001))]).toEqual([true, false]);
   expect([s.send('tiny', 'four'), s.send('tiny', 'fives')]).toEqual([true, false]);
   const mb = () => new Uint8Array(1024 * 1024 - 12);
   expect([1, 2, 3, 4, 5].map(() => s.send('mode', mb()))).toEqual([true, true, true, true, false]);

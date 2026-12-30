@@ -172,8 +172,8 @@ reaches every connected pilot as one sensor message.
 **Delivery.** Per sensor and command channel, two keys:
 
 - `delivery = "latest"` (default) for anything repeated: joystick, position,
-  scan. A lost message is replaced by the next. One message must fit a QUIC
-  datagram, about 1 kB; larger ones are dropped and the first is logged.
+  scan. A lost message is replaced by the next. One over about 1 kB takes
+  longer, and those that come while it is sent are skipped, except the newest.
 - `delivery = "every"` for anything said once: mode switch, photo, log line,
   parameter. Each arrives, in order, while the session lives; nothing is carried
   over to the next session. **Never for motion**: after a stall the commands
@@ -182,9 +182,15 @@ reaches every connected pilot as one sensor message.
   are UDP. Set it low on a command channel. macOS sends at most 9216 bytes per
   UDP datagram unless `net.inet.udp.maxdgram` is raised.
 
-A working file with both is `examples/messages-robot/seydd.toml`. Large
-messages on `every` share the link with the video without a limit for now, so
-keep them small and occasional.
+A working file with both is `examples/messages-robot/seydd.toml`.
+
+**Share of the link.** `message_share` under `[agent]`, default 20, is the
+percentage of the bitrate that `every` messages and those over about 1 kB may use
+beside video. At `balanced` that is 600 kbps: 50 kB takes 0.7 s, 1 MB 13 s at
+best. Work out size times rate for each channel; if a `latest` channel offers
+more, the operator sees fewer updates, and on `every` the queue fills until it
+is discarded. Then send less or raise the share, which lowers the video. A robot
+without video gives messages the whole bitrate.
 
 **Publisher control.** Bind the `[publisher_control]` port and consume
 best-effort JSON, one object per datagram, five types:

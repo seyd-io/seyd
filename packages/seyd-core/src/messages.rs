@@ -1,14 +1,17 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
 //! Messages on one-way streams (ADR 0013): the framing, the bounded queue
-//! towards each pilot, and the reader for what a pilot sends.
+//! towards each pilot, the share of the link they may use, and the reader for
+//! what a pilot sends.
 //!
 //! Layout on the wire: `docs/protocol/chunks.md`, "Messages on streams".
 
 use bytes::{BufMut, Bytes, BytesMut};
 use seyd_transport::{Session, StreamClosed, StreamReceiver, StreamSender};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::Notify;
 
@@ -24,9 +27,9 @@ pub enum MessageError {
     /// No sensor channel has this id.
     #[error("no sensor channel {0}")]
     UnknownChannel(u8),
-    /// Larger than the channel's `max_message_bytes`, or, on a `latest`
-    /// channel, than the one datagram it travels in towards at least one of
-    /// the connected pilots.
+    /// Larger than the channel's `max_message_bytes`, or than one datagram
+    /// while a pilot is connected that is too old to take more (ADR 0013). The
+    /// other pilots got it.
     #[error("a message of {len} bytes is too large for channel {channel}")]
     TooLarge { channel: u8, len: usize },
 }
@@ -52,6 +55,168 @@ impl GapReason {
             GapReason::Skipped => "skipped",
             GapReason::Overflow => "overflow",
             GapReason::SessionEnded => "session-ended",
+        }
+    }
+}
+
+/// What messages may use of the link to one pilot, so that video keeps its pace.
+///
+/// A token bucket, and on top of it the rule that messages wait while video is
+/// queued. The rate is the engine's, shared by every session, because the video
+/// request it is carved out of is shared too.
+pub(crate) struct Budget {
+    kbps: Arc<AtomicU32>,
+    bucket: tokio::sync::Mutex<Bucket>,
+    used: AtomicU64,
+}
+
+struct Bucket {
+    tokens: f64,
+    at: Instant,
+}
+
+/// The largest message sent as a datagram to a pilot that reads streams. A
+/// direct path takes little more; the relay would take 60 kB in one go, which
+/// video would have to wait for.
+pub(crate) const MAX_IN_DATAGRAM: usize = 1350;
+
+/// What is written at a time, and so what video may have to wait for.
+const PIECE: usize = 4096;
+/// Queued bytes that are only bookkeeping (`Session::send_buffer_queued`).
+const VIDEO_IDLE: usize = 256;
+/// On a link so full that video always queues, messages still crawl.
+const MAX_YIELD: Duration = Duration::from_millis(200);
+
+impl Budget {
+    pub(crate) fn new(kbps: Arc<AtomicU32>) -> Self {
+        Self {
+            kbps,
+            bucket: tokio::sync::Mutex::new(Bucket {
+                tokens: PIECE as f64,
+                at: Instant::now(),
+            }),
+            used: AtomicU64::new(0),
+        }
+    }
+
+    /// Bytes used since the last call.
+    pub(crate) fn take_used(&self) -> u64 {
+        self.used.swap(0, Ordering::Relaxed)
+    }
+
+    /// Wait until `n` bytes, at most a piece, may go. Channels take turns: the
+    /// lock is first come, first served.
+    async fn spend(&self, session: &Session, n: usize) {
+        let mut b = self.bucket.lock().await;
+        loop {
+            let rate = f64::from(self.kbps.load(Ordering::Relaxed).max(1)) * 125.0; // bytes/s
+            let now = Instant::now();
+            let burst = (rate / 4.0).max(PIECE as f64);
+            b.tokens = (b.tokens + now.duration_since(b.at).as_secs_f64() * rate).min(burst);
+            b.at = now;
+            if b.tokens >= n as f64 {
+                b.tokens -= n as f64;
+                break;
+            }
+            let wait = (n as f64 - b.tokens) / rate;
+            tokio::time::sleep(Duration::from_secs_f64(wait.clamp(0.001, 0.25))).await;
+        }
+        let since = Instant::now();
+        while session.send_buffer_queued() > VIDEO_IDLE && since.elapsed() < MAX_YIELD {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        self.used.fetch_add(n as u64, Ordering::Relaxed);
+    }
+
+    async fn write(
+        &self,
+        session: &Session,
+        stream: &mut StreamSender,
+        mut data: Bytes,
+    ) -> Result<(), StreamClosed> {
+        while !data.is_empty() {
+            let piece = data.split_to(data.len().min(PIECE));
+            self.spend(session, piece.len()).await;
+            stream.write(piece).await?;
+        }
+        Ok(())
+    }
+}
+
+/// A `latest` sensor channel towards one pilot, for messages too large for a
+/// datagram. Holds the newest one only.
+///
+/// The one being sent is allowed to finish. Resetting it for every newer one
+/// would mean that a channel producing faster than its share, which a laser
+/// scanner easily does, never delivered anything.
+pub(crate) struct Slot {
+    channel: u8,
+    state: Mutex<SlotState>,
+    ready: Notify,
+    superseded: Notify,
+}
+
+#[derive(Default)]
+struct SlotState {
+    waiting: Option<Bytes>,
+    /// What is being sent is older than a datagram that has gone already.
+    stale: bool,
+}
+
+impl Slot {
+    pub(crate) fn new(channel: u8) -> Self {
+        Self {
+            channel,
+            state: Mutex::default(),
+            ready: Notify::new(),
+            superseded: Notify::new(),
+        }
+    }
+
+    pub(crate) fn put(&self, seq: u32, send_ts: u32, payload: &[u8]) {
+        self.state.lock().unwrap().waiting = Some(encode(seq, send_ts, payload));
+        self.ready.notify_one();
+    }
+
+    /// A newer message went as a datagram; the pilot would drop anything older.
+    pub(crate) fn supersede(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.waiting = None;
+        s.stale = true;
+        self.superseded.notify_one();
+    }
+
+    pub(crate) async fn run(&self, session: &Session, budget: &Budget) {
+        loop {
+            let next = {
+                let mut s = self.state.lock().unwrap();
+                s.stale = false;
+                s.waiting.take()
+            };
+            let Some(message) = next else {
+                self.ready.notified().await;
+                continue;
+            };
+            let Ok(mut stream) = session.open_stream().await else {
+                return; // the session is over
+            };
+            let head = Bytes::copy_from_slice(&[STREAM_VERSION, self.channel]);
+            let write = async move {
+                stream.write(head).await?;
+                budget.write(session, &mut stream, message).await?;
+                stream.finish(); // dropped before this, it is reset
+                Ok::<_, StreamClosed>(())
+            };
+            tokio::pin!(write);
+            loop {
+                tokio::select! {
+                    // Refused or sent, the next message gets its own stream.
+                    _ = &mut write => break,
+                    _ = self.superseded.notified() => {
+                        if self.state.lock().unwrap().stale { break }
+                    }
+                }
+            }
         }
     }
 }
@@ -145,7 +310,7 @@ impl Outbox {
     }
 
     /// Write the queue to the pilot until the session ends.
-    pub(crate) async fn run(&self, session: &Session) {
+    pub(crate) async fn run(&self, session: &Session, budget: &Budget) {
         let mut stream: Option<StreamSender> = None;
         loop {
             let next = {
@@ -163,7 +328,7 @@ impl Outbox {
             };
             let len = message.len();
             let written = {
-                let write = write(session, self.channel, &mut stream, message);
+                let write = write(session, budget, self.channel, &mut stream, message);
                 tokio::pin!(write);
                 loop {
                     tokio::select! {
@@ -192,6 +357,7 @@ impl Outbox {
 
 async fn write(
     session: &Session,
+    budget: &Budget,
     channel: u8,
     stream: &mut Option<StreamSender>,
     message: Bytes,
@@ -202,7 +368,9 @@ async fn write(
             .await?;
         *stream = Some(s);
     }
-    stream.as_mut().unwrap().write(message).await
+    budget
+        .write(session, stream.as_mut().unwrap(), message)
+        .await
 }
 
 /// A message read from a stream.
@@ -241,6 +409,12 @@ pub(crate) async fn read_message<R: AsyncRead + Unpin>(r: &mut R, limit: usize) 
 /// The last command seen on each channel of one session, shared by the readers
 /// of its streams.
 pub(crate) type LastSeen = Arc<tokio::sync::Mutex<std::collections::HashMap<u8, u32>>>;
+
+/// Whether `seq` is newer than the last one seen on a `latest` channel. Only 16
+/// bits count there, because that is what a datagram carries.
+pub(crate) fn newer(last: Option<u32>, seq: u32) -> bool {
+    last.map_or(true, |l| (seq as u16).wrapping_sub(l as u16) as i16 > 0)
+}
 
 /// Where `seq` stands against the last one seen: `None` when it is old, else
 /// how many were skipped to get to it.
@@ -298,5 +472,7 @@ mod tests {
         assert_eq!(skipped(0, 3), Some(2));
         assert_eq!(skipped(5, 5), None);
         assert_eq!(skipped(5, 2), None);
+        assert!(newer(None, 0) && newer(Some(65_535), 65_536) && newer(Some(65_535), 0));
+        assert!(!newer(Some(7), 7) && !newer(Some(0), 65_535));
     }
 }
