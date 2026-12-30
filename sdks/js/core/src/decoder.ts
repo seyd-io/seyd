@@ -76,10 +76,14 @@ export class Decoder {
 
   /** Returns false if the frame was skipped (no keyframe yet). */
   decode(data: Uint8Array, keyframe: boolean, timestampUs: number): boolean {
-    if (!this.dec || this.dec.state !== 'configured') return false;
-    if (keyframe) this.gotKeyframe = true;
-    else if (!this.gotKeyframe) { this.needKeyframe(); return false; }
+    if (!this.dec) return false;
+    if (!keyframe && !this.gotKeyframe) { this.needKeyframe(); return false; }
     try {
+      // WebCodecs closes a decoder that reports an error, for good. A keyframe
+      // needs nothing before it, so start a new one there; without this, one
+      // damaged frame froze the picture for the rest of the session.
+      if (keyframe && this.dec.state === 'closed') this.configure();
+      if (keyframe) this.gotKeyframe = true;
       this.dec.decode(new EncodedVideoChunk({ type: keyframe ? 'key' : 'delta', timestamp: timestampUs, data }));
       return true;
     } catch (e) {
