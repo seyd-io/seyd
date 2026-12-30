@@ -64,6 +64,9 @@ payloads — hand it what your encoder produced.
 `examples/ffmpeg_robot.py` is a complete robot: x264 through a pipe, access
 units pushed straight into Seyd, a sensor channel and a command channel.
 
+`examples/messages_robot.py` shows the ways a message can matter: the newest
+counts, each one arrives, the last one is kept, or a late one is dropped.
+
 ```bash
 ./py-robot.sh                      # builds libseyd, checks ffmpeg and cffi, runs it
 ```

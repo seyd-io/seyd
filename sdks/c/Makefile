@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Build the C examples against libseyd.
 #
-#   make            build both examples (debug library)
+#   make            build the examples (debug library)
 #   make check      build and run the ABI conformance test
 #   make PROFILE=release
 #
@@ -35,7 +35,7 @@ else
     RUNPATH := LD_LIBRARY_PATH=$(TARGET)
 endif
 
-EXAMPLES := abi-smoke sensor-robot
+EXAMPLES := abi-smoke sensor-robot messages-robot
 BINS     := $(addsuffix $(EXE),$(addprefix build/,$(EXAMPLES)))
 
 all: $(BINS)

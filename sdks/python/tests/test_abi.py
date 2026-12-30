@@ -17,7 +17,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import seyd  # noqa: E402
-from seyd import Agent, ChannelKind, SeydError  # noqa: E402
+from seyd import Agent, ChannelKind, Delivery, SeydError  # noqa: E402
 
 
 def make_agent(**kw) -> Agent:
@@ -57,6 +57,25 @@ def test_duplicate_channel_name_is_refused():
         agent.add_channel(ChannelKind.SENSOR, "telemetry")
         with pytest.raises(SeydError):
             agent.add_channel(ChannelKind.SENSOR, "telemetry")
+
+
+def test_message_options_are_checked_before_start():
+    with make_agent(message_share=50) as agent:
+        add = agent.add_channel
+        add(ChannelKind.SENSOR, "log", delivery=Delivery.EVERY)
+        add(ChannelKind.SENSOR, "map", retain=True, max_message_bytes=16 << 20)
+        add(ChannelKind.COMMAND, "mode", delivery=Delivery.EVERY, max_age_ms=500)
+        add(ChannelKind.COMMAND, "plan", delivery=Delivery.EVERY, max_age_ms=0)
+        for kind, options, why in [
+            (ChannelKind.VIDEO, {"delivery": Delivery.EVERY}, "video"),
+            (ChannelKind.COMMAND, {"retain": True}, "retain"),
+            (ChannelKind.SENSOR, {"max_age_ms": 0}, "max_age_ms"),
+            (ChannelKind.SENSOR, {"max_message_bytes": (16 << 20) + 1}, "16 MiB"),
+        ]:
+            with pytest.raises(SeydError, match=why):
+                add(kind, f"bad-{why}", **options)
+    with pytest.raises(SeydError, match="percentage"):
+        make_agent(message_share=0)
 
 
 def test_video_channel_defaults_to_h264_baseline():

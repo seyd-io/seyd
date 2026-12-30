@@ -38,6 +38,13 @@ seyd_agent_start(agent);
 for (;;) seyd_push_frame(agent, video, au, au_len, is_idr, capture_ts_us);
 ```
 
+## Messages that must arrive, or be kept
+
+A sensor or command channel sends the newest message and lets a lost one go.
+Where that is not enough, set its options before start (ADR 0013):
+`seyd_channel_set_message_options`. `examples/messages-robot.c` is a complete
+robot that uses each of them, with the callback for messages that went missing.
+
 ## Simulcast
 
 Where the publisher can encode the same picture more than once — most IP cameras

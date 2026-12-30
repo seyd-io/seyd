@@ -1,6 +1,6 @@
 # ADR 0013 — Messages of any size, and messages that must arrive
 
-**Status:** accepted 2026-12-30. Being built, in the order at the end.
+**Status:** accepted 2026-12-30. Built 2026-12-30.
 
 ## Context
 
@@ -164,8 +164,8 @@ the same rule as for datagrams (ADR 0012).
 |---|---|
 | `seydd.toml` | `delivery`, `retain`, `max_message_bytes`, `max_age_ms` per channel; `message_share` per agent |
 | `seydd` inputs and outputs | `tcp://` beside `udp://`, each message preceded by its length as u32 BE, because a UDP datagram cannot carry more than 64 kB. The daemon listens for an input and connects for an output; a command nobody takes is dropped and reported, never kept |
-| C ABI | `seyd_channel_set_delivery(agent, channel, &options)` before start, an `on_message_gap` setter, new status codes. All appended; `seyd_channel_config` and `seyd_callbacks` keep their layout, so ABI version 1 stands (ADR 0004) |
-| Python | keyword arguments on `add_channel`, `on_message_gap` |
+| C ABI | `seyd_channel_set_message_options(agent, channel, &options)`, `seyd_set_on_message_gap` and `seyd_set_message_share` before start, and the status `SEYD_ERR_TOO_LARGE`. All appended; `seyd_channel_config` and `seyd_callbacks` keep their layout, so ABI version 1 stands (ADR 0004) |
+| Python | keyword arguments on `add_channel` and `Agent`, `on_message_gap`, `MessageTooLarge` |
 | Rust | fields on `ChannelSpec`, `AgentEvent::MessageGap` |
 | `@seyd/core` | `delivery` on `ChannelInfo`, a `message-gap` event, `send` returns `false` when refused |
 
@@ -211,6 +211,37 @@ video running:
    channel is ever replayed.
 5. An old pilot with a new robot, and the reverse, still drive.
 
+### What was measured (2026-12-30)
+
+One laptop, headless Chrome, 720p at 30 fps on the `balanced` profile. The direct
+path went through a proxy that lost 5 % of the packets at random and added 20 ms
+each way, without a rate limit; `tools/link-shaper.py` limits the rate and has no
+random loss. The relay row went through the hosted relay, without added loss.
+Windows with and without a 1 MB message alternated in one session.
+
+| Robot | p95 frame interval without | with 1 MB message | Time per 1 MB |
+|---|---|---|---|
+| C | 61.3 ms | 44.6 ms | 21, 23 s |
+| Python | 65.2 ms | 61.5 ms | 19, 22 s |
+| `seydd` | 63.9 ms | 55.6 ms | 20, 18 s |
+| `seydd`, second run | 44.8 ms | 42.3 ms | 19, 18 s |
+| C, over the relay | 41.3 ms | 41.5 ms | 15, 14 s |
+
+1. Holds: every message was whole, and p95 grew by 0.5 % at most. The lower
+   values with a message are not a gain. p95 sits between one and two frame
+   intervals at this loss and moves by 20 ms between equal windows.
+2. Holds from C, Python and `seydd`: 1,000 of 1,000, in order.
+3. Holds: 100 kB every 100 ms delivers 4 or 5 whole messages in 9 s, never an
+   older one after a newer one, with p95 at 61.8 and 65.7 ms against 64.2 and
+   64.8 ms without.
+4. Holds from C, Python and `seydd`.
+5. Holds: this browser SDK against a `seydd` built before this record, and the
+   pilot page deployed before it against this `seydd`.
+
+p95 does not show rare freezes. Both `seydd` runs had some, of 0.6 to 1.9 s, with
+and without a message under way (in the second run four without and one with), so
+they are not laid at the messages' door, and their cause is still open.
+
 ## Build order
 
 1. Streams in `seyd-transport` and the relay, with tests, unused. *Done.*
@@ -218,7 +249,7 @@ video running:
    `delivery` and `max_message_bytes` keys in `seydd` and Rust. *Done.*
 3. Large `latest` messages, the budget and the controller change. *Done.*
 4. `retain`, `max_age_ms`, and the TCP input and output in `seydd`. *Done.*
-5. C and Python, then the five checks above.
+5. C and Python, then the five checks above. *Done.*
 
 Each step brings the documentation and the integration skill for what it exposes.
 

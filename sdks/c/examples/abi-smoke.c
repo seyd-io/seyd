@@ -78,6 +78,25 @@ int main(void) {
     CHECK(seyd_channel_add_layer(agent, sensor, "low", 0) == SEYD_ERR_INVALID_ARG);
     CHECK(seyd_channel_add_layer(agent, 99, "low", 0) == SEYD_ERR_NOT_FOUND);
 
+    /* Message options (ADR 0013): sensors and commands only, before start. */
+    seyd_message_options every = {.delivery = SEYD_DELIVERY_EVERY};
+    CHECK(seyd_channel_set_message_options(agent, sensor, &every) == SEYD_OK);
+    CHECK(seyd_channel_set_message_options(agent, video, &every) == SEYD_ERR_INVALID_ARG);
+    CHECK(seyd_channel_set_message_options(agent, 99, &every) == SEYD_ERR_NOT_FOUND);
+    CHECK(seyd_channel_set_message_options(agent, sensor, NULL) == SEYD_ERR_INVALID_ARG);
+    /* A command is never kept, and only a command can be too old. */
+    seyd_message_options kept = {.retain = true}, aged = {.max_age_ms = 500};
+    CHECK(seyd_channel_set_message_options(agent, sensor, &kept) == SEYD_OK);
+    CHECK(seyd_channel_set_message_options(agent, command, &kept) == SEYD_ERR_INVALID_ARG);
+    CHECK(seyd_channel_set_message_options(agent, command, &aged) == SEYD_OK);
+    CHECK(seyd_channel_set_message_options(agent, sensor, &aged) == SEYD_ERR_INVALID_ARG);
+    seyd_message_options huge = {.max_message_bytes = 16 * 1024 * 1024 + 1};
+    CHECK(seyd_channel_set_message_options(agent, sensor, &huge) == SEYD_ERR_INVALID_ARG);
+    CHECK(seyd_set_message_share(agent, 0) == SEYD_ERR_INVALID_ARG);
+    CHECK(seyd_set_message_share(agent, 101) == SEYD_ERR_INVALID_ARG);
+    CHECK(seyd_set_message_share(agent, 50) == SEYD_OK);
+    CHECK(seyd_set_on_message_gap(agent, NULL, NULL) == SEYD_OK);
+
     CHECK(seyd_push_frame(agent, video, &byte, 1, true, 0) == SEYD_ERR_STATE);
     CHECK(seyd_push_frame_layer(agent, video, 1, &byte, 1, true, 0) == SEYD_ERR_STATE);
     CHECK(seyd_push_message(agent, sensor, &byte, 1) == SEYD_ERR_STATE);

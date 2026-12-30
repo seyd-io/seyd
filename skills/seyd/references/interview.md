@@ -74,8 +74,7 @@ whose answer you already have and explain the ones the user finds odd.
     *Also ask which of them are said once* (a log line, an alarm) rather than
     repeated: those channels get `delivery = "every"`. And which are published
     once but needed by everyone who joins later (a map, a configuration): those
-    get `retain = true`. The daemon and the Rust
-    crate can set it; the C and Python SDKs cannot yet.
+    get `retain = true`.
 
 ## D. Commands (pilot → robot) and safety
 

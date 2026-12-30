@@ -29,7 +29,7 @@ else
 endif
 ```
 
-On Windows the library is `target/release/seyd.dll` (plus `seyd.dll.lib` for MSVC and the static `seyd.lib`). With MinGW gcc, name the DLL as an input file rather than `-lseyd`: ld would otherwise find the static `seyd.lib` first, whose MSVC objects it cannot link. The Makefile runs under GNU make with MinGW gcc, which is what CI does in an MSYS2 shell, and the two examples build there unchanged. Put the directory holding `seyd.dll` on `PATH` to run them.
+On Windows the library is `target/release/seyd.dll` (plus `seyd.dll.lib` for MSVC and the static `seyd.lib`). With MinGW gcc, name the DLL as an input file rather than `-lseyd`: ld would otherwise find the static `seyd.lib` first, whose MSVC objects it cannot link. The Makefile runs under GNU make with MinGW gcc, which is what CI does in an MSYS2 shell, and the examples build there unchanged. Put the directory holding `seyd.dll` on `PATH` to run them.
 
 At run time the dynamic library must be findable: the Makefile sets `DYLD_LIBRARY_PATH` or `LD_LIBRARY_PATH` to the target directory when it runs the check.
 
@@ -45,6 +45,8 @@ seyd_agent_create -> seyd_channel_add* -> seyd_agent_start
 
 - `seyd_agent_create` takes a `seyd_config` and a `seyd_callbacks` and does no network work. Strings are borrowed for the call only; Seyd copies what it keeps.
 - `seyd_channel_add` is valid only before start. Channels are numbered from 1 in the order added, and that numbering is what the pilot sees.
+- `seyd_channel_set_message_options` says how a sensor or command channel treats its messages: whether each one must arrive, how large it may be, whether the last is kept for pilots who join, and how old a command may be. Leave it out where the newest message is enough. [Messages](/docs/robot/messages/) explains the choices, with a complete C robot that uses them.
+- `seyd_set_on_message_gap` sets the callback for messages that went missing, and `seyd_set_message_share` how much of the bitrate messages may use beside video. Both before start.
 - `seyd_agent_start` binds, discovers candidates and announces. It blocks until the robot is announced, up to a second or two. Callbacks begin after it returns `SEYD_OK`.
 - `seyd_agent_stop` tears down sessions and blocks until the callback thread has finished, so no callback runs after it returns. `seyd_agent_destroy` stops if running and frees the handle.
 
@@ -88,7 +90,7 @@ Set `on_requested_config` and `on_recovery_request`. The first carries Seyd's ta
 - **Callbacks run on one dedicated Seyd thread and must not block.** A slow callback delays every later event. Queue the work and return. Pointers passed to a callback are valid only for the duration of the call.
 - **`seyd_push_*` never blocks** and may be called from any thread.
 - **Check `seyd_last_error()`** after a non-`SEYD_OK` status. It is thread-local and valid until that thread's next failing call; never free it.
-- **`SEYD_ERR_STATE`** means a call in the wrong lifecycle state, such as `seyd_channel_add` after start. **`SEYD_ERR_BACKPRESSURE`** is reserved and not returned: the engine drops under pressure by design and reports it through the counters.
+- **`SEYD_ERR_STATE`** means a call in the wrong lifecycle state, such as `seyd_channel_add` after start. **`SEYD_ERR_TOO_LARGE`** means a message over the channel's `max_message_bytes`, and nothing was sent. **`SEYD_ERR_BACKPRESSURE`** is reserved and not returned: the engine drops under pressure by design and reports it through the counters.
 - **The ABI is versioned.** Compare `seyd_abi_version()` with the `SEYD_ABI_VERSION` you compiled against. Additions are appended, never reordered, until the version is bumped.
 
 ## Checking the ABI
