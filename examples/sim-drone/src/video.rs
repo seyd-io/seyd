@@ -199,7 +199,7 @@ pub fn caption(rgba: &mut [u8], x: usize, y: usize, dot: usize, text: &str) {
     {
         for p in row[(left - pad) * 4..((left + wide + pad - dot).min(WU)) * 4].chunks_exact_mut(4)
         {
-            for (c, dark) in p.iter_mut().zip([12u16, 18, 26]) {
+            for (c, dark) in p.iter_mut().zip([8u16, 14, 15]) {
                 *c = ((*c as u16 * 3 + dark * 7) / 10) as u8;
             }
         }
@@ -211,7 +211,7 @@ pub fn caption(rgba: &mut [u8], x: usize, y: usize, dot: usize, text: &str) {
                 for q in 0..dot * dot {
                     let at = ((py + q / dot) * WU + px + q % dot) * 4;
                     if let Some(p) = rgba.get_mut(at..at + 3) {
-                        p.copy_from_slice(&[238, 243, 246]);
+                        p.copy_from_slice(&[231, 238, 236]);
                     }
                 }
             }
