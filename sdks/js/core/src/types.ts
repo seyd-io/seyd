@@ -76,6 +76,10 @@ export interface Offer {
   relay?: RelayOffer | null;
   /** The robot answers WebRTC offers (ADR 0014). */
   webrtc?: boolean;
+  /** Proof that this session was ours, to take its place after a lost connection. Tell nobody. */
+  resume?: string;
+  /** The robot asks pilots to try WebRTC before QUIC (ADR 0014). */
+  prefer_webrtc?: boolean;
 }
 
 /**

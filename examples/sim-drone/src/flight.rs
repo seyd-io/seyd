@@ -15,8 +15,9 @@ use serde::Deserialize;
 pub const HOLD: f64 = 0.4;
 /// Silence after which a drone in the air lands. The page speaks once a second.
 pub const SILENCE: f64 = 5.0;
-/// Without a driver for this long, the next one starts from the pad.
-pub const RESET: f64 = 10.0;
+/// Without a driver for this long, the next one starts from the pad. Long enough
+/// for a phone to change network, or its owner to answer a message.
+pub const RESET: f64 = 30.0;
 /// A command held up on the way this much longer than others is dropped, ms.
 const MAX_LATE_MS: f64 = 1500.0;
 const MAX_PAYLOAD: usize = 512;
@@ -179,7 +180,8 @@ impl Drone {
     /// sees more than the pad and can fly at once. Someone new starts from the
     /// pad; someone whose connection broke goes on from where it was.
     pub fn driver_joined(&mut self, now: f64, world: &World) {
-        if now - self.left > RESET {
+        // Still flying: the same pilot on a new connection, ahead of the end of the old one.
+        if !self.driver && now - self.left > RESET {
             self.reset(world);
         }
         self.driver = true;
@@ -513,6 +515,12 @@ mod tests {
             let moved = f.drone.pos.with_y(0.0).distance(there);
             assert_eq!(moved < 8.0, stays, "{moved}");
         }
+        // A new connection that arrives before the old one has ended.
+        let mut f = Flight::airborne();
+        f.run(RESET + 4.0, Some(AHEAD));
+        let there = f.drone.pos;
+        f.drone.driver_joined(f.now, &f.world);
+        assert_eq!(f.drone.pos, there);
     }
 
     #[test]

@@ -6,7 +6,7 @@ description: "How a robot finds its candidates, how the cloud measures them befo
 import Figure from '@components/Figure.astro';
 import Race from '@components/figures/Race.astro';
 
-Over QUIC, which is tried first, the pilot's browser is a client and nothing else. It only ever opens outbound connections, so the pilot's network needs no configuration beyond letting UDP out. For QUIC, everything about reachability is therefore one question: **can an unsolicited inbound UDP packet reach the robot's QUIC port** (4433 by default)? This page follows that question from the robot's own discovery, through the cloud's measurement, to the browser's race, the WebRTC attempt and the relay decision, and ends with what to change on a network that says no.
+Over QUIC, which is tried first unless the robot asks otherwise, the pilot's browser is a client and nothing else. It only ever opens outbound connections, so the pilot's network needs no configuration beyond letting UDP out. For QUIC, everything about reachability is therefore one question: **can an unsolicited inbound UDP packet reach the robot's QUIC port** (4433 by default)? This page follows that question from the robot's own discovery, through the cloud's measurement, to the browser's race, the WebRTC attempt and the relay decision, and ends with what to change on a network that says no.
 
 ## What the robot announces
 
@@ -58,6 +58,8 @@ One browser rule to know: a page on a public origin is refused a direct connecti
 If the race fails and the robot offers WebRTC, the engine tries that next ([ADR 0014](/docs/reference/adr/0014-webrtc-as-a-second-transport/)). It is still a direct session, with the same channels, roles and messages; the path is then called `webrtc`. Both ends send packets toward each other from the start, which gets through some routers that refuse an unsolicited packet, port-restricted ones among them. Two symmetric routers still stop it. It is also the only way in for a browser without the WebTransport features QUIC needs.
 
 The robot needs no setup: `webrtc` is on by default, and it is offered when the first video channel is H.264. Each such session uses a UDP port of its own, picked at random, so a forwarded port 4433 does not help it. Set `webrtc = false` on a robot whose firewall names its ports.
+
+On an iPhone the QUIC attempt never succeeds and takes 10 s to give up. If your operators mostly use iPhones, set `prefer_webrtc = true` on the robot: pilots then try WebRTC first, and QUIC when that fails.
 
 To use one transport only, set `transport` to `quic` or `webrtc` on the [session](/docs/pilot/session-api/) or the [element](/docs/pilot/web-components/). `iceServers` replaces the public STUN servers the browser asks, and may name a TURN server of yours. A session through that TURN server is reported as direct today; Seyd does not tell the two apart yet.
 

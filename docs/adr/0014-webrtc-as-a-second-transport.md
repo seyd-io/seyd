@@ -4,6 +4,7 @@
 WebRTC where QUIC does not connect, and either one on request. Steps 1 to 4 are
 built. A flight with a real drone over each, in the week of 2027-01-04, decides
 whether the order stays.
+**Amended 2026-12-31:** a robot can ask for WebRTC first (at the end).
 
 ## Context
 
@@ -203,3 +204,18 @@ network, no Safari. Rows with one run are indications.
 **Against the rule in step 2** this is the in-between case. WebRTC is not as good
 on lossy links, and ours does not halve the frozen time when loss comes in bursts
 on a short or medium link.
+
+## Amendment, 2026-12-31: a robot can ask for WebRTC first
+
+On an iPhone (Chrome, on Wi-Fi) the first live sessions connected over WebRTC, but
+only after the QUIC attempt had used up its 10 s: the packets reached the robot and
+the browser never finished the handshake. A robot whose visitors mostly come with
+phones should not cost each of them that wait.
+
+- **The robot says so**, with `prefer_webrtc` in its `announce`, passed on in the
+  `offer`. It is off by default, and the general order stays: QUIC, WebRTC, relay.
+  With it the order is WebRTC, QUIC, relay.
+- **Not decided by the browser's name.** Whoever runs the robot knows its visitors;
+  a list of browsers in the SDK would be out of date as soon as one of them is fixed.
+- **A pilot that sets `transport` is not affected**, so the comparison flights are not.
+- Rust and `seydd.toml`; C and Python take the default until PLAN.md item 33.

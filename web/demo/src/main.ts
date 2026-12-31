@@ -193,23 +193,20 @@ async function obtainToken(): Promise<string | null> {
   if (TOKEN) return TOKEN;
   const api = SIGNAL_URL.replace(/^ws/, 'http').replace(/\/ws$/, '');
   for (const scope of ['drive', 'observe']) {
-    try {
-      const res = await fetch(`${api}/api/v1/session-tokens`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ robot_id: ROBOT_ID, scope }),
-      });
-      if (res.ok) return (await res.json()).token as string;
-      if (res.status !== 401 && res.status !== 403) break;   // not a permissions problem
-    } catch {
-      break;   // offline or blocked; fall through to connecting without one
-    }
+    // Offline rejects, and the session asks again.
+    const res = await fetch(`${api}/api/v1/session-tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ robot_id: ROBOT_ID, scope }),
+    });
+    if (res.ok) return (await res.json()).token as string;
+    if (res.status !== 401 && res.status !== 403) break;   // not a permissions problem
   }
   return null;
 }
 
-void obtainToken().then((token) => {
-  if (token) video.setAttribute('token', token);
-  video.setAttribute('signal-url', SIGNAL_URL);
-  video.setAttribute('robot-id', ROBOT_ID);   // last: this attribute set is what starts the session
-});
+// Asked before every connection: a token lives five minutes, and a phone comes
+// back from another app long after that.
+video.getToken = obtainToken;
+video.setAttribute('signal-url', SIGNAL_URL);
+video.setAttribute('robot-id', ROBOT_ID);   // last: this attribute set is what starts the session

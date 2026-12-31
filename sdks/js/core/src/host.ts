@@ -9,7 +9,7 @@ import { Offer } from './types.js';
 
 export type HostCommand =
   | { t: 'init'; options: EngineOptions }
-  | { t: 'connect'; offer: Offer }
+  | { t: 'connect'; offer: Offer; token?: string }
   | { t: 'rtc'; port: MessagePort | string }
   | { t: 'send'; channelId: number; payload: Uint8Array }
   | { t: 'set-qos'; profile: string }
@@ -29,7 +29,7 @@ export class InlineHost implements Host {
   post(cmd: HostCommand): void {
     switch (cmd.t) {
       case 'init': this.engine = new Engine((ev) => this.cb?.(ev), cmd.options); break;
-      case 'connect': void this.engine?.connect(cmd.offer); break;
+      case 'connect': void this.engine?.connect(cmd.offer, cmd.token); break;
       case 'rtc': this.engine?.rtc(cmd.port); break;
       case 'send': this.engine?.send(cmd.channelId, cmd.payload); break;
       case 'set-qos': this.engine?.setQos(cmd.profile); break;

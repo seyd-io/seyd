@@ -53,16 +53,16 @@ against the header.
 - **The Python SDK does not expose simulcast layers**; the daemon, the C ABI
   (`seyd_channel_add_layer`, `seyd_push_frame_layer`) and Rust
   (`ChannelSpec.layers`, `push_video_layer`) do.
-- **`max_bitrate_kbps`, `relay`, `webrtc` and `recovery_ladder`** are settable in
+- **`max_bitrate_kbps`, `relay`, `webrtc`, `prefer_webrtc` and `recovery_ladder`** are settable in
   `seydd.toml` and `AgentConfig`/`ChannelSpec` (Rust), not through the C ABI
   or Python yet; those take the defaults (no publisher limit, relay and
-  WebRTC allowed, ladder on).
+  WebRTC allowed, QUIC tried first, ladder on).
 - **The daemon's video inputs are `rtsp://` and `rtp://` only**, with codecs
   H.264 (`avc1.…`, RTSP and RTP), H.265 (`hev1.…`/`hvc1.…`, RTSP and RTP) and
   MJPEG (`mjpeg`, RTSP only; the daemon refuses `rtp://` MJPEG). Sensor input
   and command output are `udp://` or `tcp://`.
-- **The pilot is Chrome or Edge**, desktop or Android. Safari, Firefox,
-  iPhone and iPad may work over WebRTC and are untested. There is no native pilot SDK; mobile SDKs come when a
+- **The pilot is Chrome or Edge**, desktop or Android. Chrome on an
+  iPhone works over WebRTC (set `prefer_webrtc`); Safari and Firefox are untested. There is no native pilot SDK; mobile SDKs come when a
   customer needs them.
 - **One signal server per robot and pilot.** Both must use the same
   `signal_url`; that is where the introduction happens.

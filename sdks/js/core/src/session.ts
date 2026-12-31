@@ -15,7 +15,15 @@ import { ChannelInfo, FailureReason, Offer, P2pFailure, PilotStats, QosInfo, Ses
 
 export interface SeydSessionOptions {
   signalUrl: string;
+  /** A session token. It lives for minutes, so give `getToken` instead if the session may have to reconnect. */
   token?: string;
+  /**
+   * Returns a fresh session token. Asked before every connection to signaling,
+   * the first one and each reconnect, for example when a phone wakes up after
+   * an hour. Takes the place of `token`. `null` connects without one; a
+   * rejected promise is tried again.
+   */
+  getToken?: () => Promise<string | null | undefined>;
   /** Canvas to render the primary video channel into. */
   canvas?: HTMLCanvasElement | null;
   /** Also emit `frame` events (VideoFrame, transferred) — needed if you render yourself. */
@@ -64,6 +72,11 @@ export interface SeydSessionOptions {
   allowMultiple?: boolean;
 }
 
+/** A robot lets go of a silent pilot after 10 s, so after this long the session is gone. */
+const SLEPT_MS = 11_000;
+/** A session that lasted this long and then dropped is worth one quiet retry. */
+const SETTLED_MS = 5_000;
+
 // One live session per (signal URL, robot) per document unless opted out.
 // Two sessions on one page mean two decoders on one canvas and a second
 // signaling subject that the cloud gives the observer role — exactly the
@@ -103,12 +116,20 @@ export class SeydSession {
   private queued = new Map<number, number>();
   private datagramLimit = 0;
 
+  private inWorker = false;
+  private liveSince = 0;
+  /** When the engine last said anything, by the wall clock, which goes on while a phone sleeps. */
+  private heardAt = 0;
+  private slept = false;
+  private hiddenAt = 0;
+
   constructor(private o: SeydSessionOptions) {
-    this.signal = new SignalClient(o.signalUrl, o.token);
+    this.signal = new SignalClient(o.signalUrl, o.getToken ?? o.token);
     const mode = o.host ?? 'auto';
     const useWorker = mode === 'worker' || (mode === 'auto' && workerSupported());
     let canvas: OffscreenCanvas | HTMLCanvasElement | null = o.canvas ?? null;
     const transfer: Transferable[] = [];
+    this.inWorker = useWorker;
     if (useWorker) {
       // Literal `new Worker(new URL(..., import.meta.url))` so bundlers (Vite,
       // webpack) discover and emit the worker chunk.
@@ -126,11 +147,15 @@ export class SeydSession {
       // ask for a second offer: the QUIC session survives signaling drops.
       if (!this.robotId || this.state === 'connecting' || this.state === 'connected') return;
       this.setState('waiting-robot');
-      this.signal.connectRobot(this.robotId);
+      this.signal.connectRobot(this.robotId!, this.offer?.resume);
     });
     this.signal.on('offer', (offer) => this.onOffer(offer));
     this.signal.on('robot-offline', () => this.fail('robot-offline', null));
-    this.signal.on('denied', ({ reason }) => { this.emit('error', { message: `signaling denied: ${reason}`, fatal: true }); this.fail('token-rejected', null, reason); });
+    this.signal.on('denied', ({ reason }) => {
+      // The live session does not need signaling. Only a reconnect would.
+      if (this.state === 'connected') { this.emit('error', { message: `signaling denied: ${reason}`, fatal: false }); return; }
+      this.emit('error', { message: `signaling denied: ${reason}`, fatal: true }); this.fail('token-rejected', null, reason);
+    });
     // The transport close is what tears the session down; remembering the
     // cloud's notice makes the resulting failure report say 'robot-offline'
     // instead of blaming the re-race ('handshake-timeout').
@@ -162,6 +187,8 @@ export class SeydSession {
       // The same listener twice is registered once, so a second connect() is fine.
       window.addEventListener('pagehide', this.onPageHide);
       window.addEventListener('pageshow', this.onPageShow);
+      window.addEventListener('online', this.onOnline);
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibility);
     }
     this.setState('signaling');
     this.signal.connect();
@@ -196,6 +223,49 @@ export class SeydSession {
     this.signal.connect();
   };
 
+  // A phone that is locked, or shows another app, freezes the page: no timers, no
+  // network. When it wakes, what the page believes about its connections is old
+  // news, and so is any failure it reports about them. So it starts over at once.
+  private onVisibility = (): void => {
+    if (document.hidden) { this.hiddenAt = Date.now(); return; }
+    if (this.closed || this.suspended || !this.robotId) return;
+    if (this.state === 'connected') { if (this.slept || (this.inWorker && Date.now() - this.heardAt > SLEPT_MS)) this.resume(); return; }
+    if (this.state === 'p2p-failed' || (this.hiddenAt && Date.now() - this.hiddenAt > SETTLED_MS)) this.resume();
+  };
+
+  /** The network is back: no reason to sit out a wait that began without it. */
+  private onOnline = (): void => {
+    if (!this.closed && !this.suspended && this.robotId && this.state !== 'connected' && !(typeof document !== 'undefined' && document.hidden)) this.resume();
+  };
+
+  /** Start a new session in place of one that is gone, without calling it a failure. */
+  private resume(): void {
+    this.clearRetry();
+    this.slept = false;
+    this.peerGone = false;
+    this.liveSince = 0;
+    this.engineDetached = true;
+    // Gives the driver's place back, in case the robot has not noticed yet.
+    if (this.sessionId) this.signal.abort(this.sessionId);
+    this.host.post({ t: 'disconnect' });
+    this.sessionId = null; this.role = null; this.transport = null;
+    // A signaling connection made with a token that cannot be renewed is worth keeping.
+    if (this.signal.isOpen && !this.o.getToken) {
+      this.setState('waiting-robot', 'reconnecting');
+      this.signal.connectRobot(this.robotId!, this.offer?.resume);
+      // It may be as dead as the session was, and a socket does not say so.
+      this.retryTimer = setTimeout(() => this.reopenSignaling(), 3000);
+      return;
+    }
+    this.reopenSignaling();
+  }
+
+  private reopenSignaling(): void {
+    this.signal.close();
+    this.setState('signaling', 'reconnecting');
+    this.signal.connect();
+  }
+
   private onOffer(offer: Offer): void {
     this.peerGone = false;
     if (this.closed) return;
@@ -213,7 +283,7 @@ export class SeydSession {
     this.transport = null;
     this.clearRetry();
     this.engineDetached = false;
-    this.host.post({ t: 'connect', offer });
+    this.host.post({ t: 'connect', offer, token: this.signal.token });
   }
 
   private fail(reason: FailureReason, failure: P2pFailure | null, detail?: string): void {
@@ -234,7 +304,7 @@ export class SeydSession {
       // Ask the cloud for a fresh offer (and a NAT punch); the offer callback re-races.
       if (this.sessionId) this.signal.retry(this.sessionId);
       this.setState('waiting-robot', 'retrying');
-      this.signal.connectRobot(this.robotId);
+      this.signal.connectRobot(this.robotId!, this.offer?.resume);
     }, this.o.retryMs ?? 15000);
   }
   private clearRetry(): void { if (this.retryTimer) clearTimeout(this.retryTimer); this.retryTimer = null; }
@@ -257,15 +327,20 @@ export class SeydSession {
       port = await openRtc(answer, { iceServers: this.o.iceServers, bufferMs: this.o.presentationDelayMs });
     } catch (e) { port = String((e as Error)?.message ?? e); }
     off();
+    if (this.sessionId !== sessionId) { if (typeof port !== 'string') port.postMessage({ t: 'close' }); return; }
     this.host.post({ t: 'rtc', port }, typeof port === 'string' ? [] : [port]);
   }
 
   private onEngine(ev: EngineEvent): void {
+    const now = Date.now();
+    if (this.inWorker && this.state === 'connected' && now - this.heardAt > SLEPT_MS) this.slept = true;
+    this.heardAt = now;
+    if (this.slept && !this.closed && typeof document !== 'undefined' && !document.hidden) this.resume();
     if (this.engineDetached && !this.closed) { if (ev.t === 'frame') ev.frame.close(); return; }
     switch (ev.t) {
       case 'state':
         if (ev.state === 'connecting') this.setState('connecting', ev.detail);
-        else if (ev.state === 'connected') this.setState('connected');
+        else if (ev.state === 'connected') { this.liveSince = now; this.setState('connected'); }
         else if (ev.state === 'closed') { if (this.onClosedAck) { const k = this.onClosedAck; this.onClosedAck = null; k(); } else this.setState('closed'); }
         break;
       case 'welcome':
@@ -282,7 +357,12 @@ export class SeydSession {
         this.transport = 'relay';
         this.emit('relay', { failure: ev.failure });
         break;
-      case 'p2p-failed': this.transport = null; this.fail(ev.failure.reason, ev.failure); break;
+      case 'p2p-failed':
+        this.transport = null;
+        // A session that worked and dropped: try once more before calling it a failure.
+        if (!this.closed && this.liveSince && now - this.liveSince > SETTLED_MS) { this.resume(); break; }
+        this.liveSince = 0;
+        this.fail(ev.failure.reason, ev.failure); break;
       case 'sensor': {
         const ch = this.channels.find((c) => c.id === ev.channelId);
         if (!ch) break;
@@ -363,6 +443,8 @@ export class SeydSession {
     if (typeof window !== 'undefined') {
       window.removeEventListener('pagehide', this.onPageHide);
       window.removeEventListener('pageshow', this.onPageShow);
+      window.removeEventListener('online', this.onOnline);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
     }
     this.clearRetry();
     if (this.liveKey && liveSessions.get(this.liveKey) === this) liveSessions.delete(this.liveKey);

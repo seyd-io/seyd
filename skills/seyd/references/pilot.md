@@ -1,8 +1,8 @@
 # The pilot page
 
-The operator opens a web page in Chrome or Edge (desktop or Android;
-Safari, Firefox, iPhone and iPad may work over WebRTC but are untested: do
-not promise them). `@seyd/web` is three
+The operator opens a web page in Chrome or Edge (desktop or Android).
+Chrome on an iPhone works over WebRTC (`networking.md`); Safari and Firefox are
+untested: do not promise them. `@seyd/web` is three
 framework-free custom elements over `@seyd/core`'s `SeydSession`; use the
 elements inside any page or framework, or the session directly under a UI of
 your own. There is no React package; the elements are the integration.
@@ -84,12 +84,13 @@ meanings: green is direct, amber is relayed, red is stop.
 ## `SeydSession` (your own UI)
 
 `new SeydSession(options)`, then `await session.connect(robotId)`. Options:
-`signalUrl` (required), `token`, `canvas` (control transferred to the worker;
+`signalUrl` (required), `getToken` (returns a fresh token, asked before every
+connection; use it for anything that must reconnect), `token` (a fixed one), `canvas` (control transferred to the worker;
 nothing else may draw on it), `emitFrames` (also emit `frame` events to
 render yourself; you must `close()` each `VideoFrame`), `host`, `worker`,
 `qos`, `loss`, `trace`, `paths`, `clientName`, `presentationDelayMs`,
 `retryMs` (default 15000), `transport` (`auto`, the default, tries QUIC and
-then WebRTC; `quic`; `webrtc`), `iceServers` (STUN/TURN for WebRTC),
+then WebRTC, or the other way round if the robot sets `prefer_webrtc`; `quic`; `webrtc`), `iceServers` (STUN/TURN for WebRTC),
 `relay` (default `true`), `allowMultiple`
 (default: a second `connect()` to the same robot from one document closes
 the first; set it for multi-view, each session its own worker, decoder and
@@ -99,6 +100,14 @@ States, in order on success: `idle` → `signaling` → `waiting-robot` →
 `connecting` → `connected`; otherwise `p2p-failed` (retry after `retryMs`)
 or `closed` (final). A signalling reconnect while connected does not disturb
 the QUIC session.
+
+**A lost connection comes back by itself** (Wi-Fi to 5G, a phone that slept): after
+2.5 s of silence, or on waking, the state goes to `signaling` or `waiting-robot`
+with detail `reconnecting`, then to `connected` with a new `welcome`, and the
+driver keeps the driver's role. Show "Reconnecting", not an error; `p2p-failed`
+comes only if that fails. This needs `getToken`, because a token lives five minutes.
+The robot sees one driver leave and one join: have it stop when nobody drives, and
+wait some 30 s before it starts a job over for the next driver.
 
 Events (`session.on(type, handler)` returns an unsubscribe):
 
@@ -157,10 +166,12 @@ Every pilot needs a session token unless the robot has a public grant. The
 page (or its backend) calls `POST /api/v1/session-tokens` on the signal
 server's HTTPS origin with `{ robot_id, scope: 'drive' | 'observe', ttl_sec
 ≤ 300 }`, gets `{ token, subject, scope, expires_in, issuer }`, and sets
-`token` before `robot-id`. The demo page asks for `drive`, then `observe`,
+`token` before `robot-id`; better, it puts that call in a function and sets
+`video.getToken` before `robot-id`, so that every reconnect has a fresh one (let a
+network error reject: it is tried again). The demo page asks for `drive`, then `observe`,
 and connects without a token only if both are refused. Who may call it and
 the API-key flow are in `access.md`. A token lives at most 300 s and names
-one robot; fetch it when the page opens, not at build time.
+one robot.
 
 ## Same-LAN pilots
 

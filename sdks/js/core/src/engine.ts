@@ -43,6 +43,9 @@ export type EngineEvent =
   | { t: 'ended'; reason: string }
   | { t: 'control'; msg: ControlMessage };
 
+/** 2.5 s. */
+const QUIET_TICKS = 5;
+
 export interface EngineOptions {
   canvas?: OffscreenCanvas | HTMLCanvasElement | null;
   emitFrames?: boolean;
@@ -136,10 +139,13 @@ export class Engine {
   // ── connection ──────────────────────────────────────────────────────────
 
   private raceGen = 0;
+  /** Half-second ticks since anything came from the robot, which speaks every second even without video. */
+  private quiet = 0;
 
-  async connect(offerIn: Offer): Promise<void> {
+  async connect(offerIn: Offer, token?: string): Promise<void> {
     let offer = offerIn;
     if (this.closed) return;
+    if (token) this.o.token = token;
     // A second connect supersedes whatever is live or racing: tear it down so
     // two sessions can never decode into one canvas.
     if (this.transport) this.teardownTransport();
@@ -149,9 +155,16 @@ export class Engine {
     this.channels = offer.channels ?? [];
     if (this.o.paths?.length) offer = { ...offer, candidates: (offer.candidates ?? []).filter((c) => this.o.paths!.includes(c.label)) };
     this.sink({ t: 'state', state: 'connecting', detail: `trying ${offer.candidates?.length ?? 0} path(s)` });
+    // The robot knows its visitors: one flown from phones asks for WebRTC first.
+    const rtcOnly = this.o.transport === 'webrtc';
+    let rtcError: string | null = offer.webrtc ? null : 'the robot does not offer WebRTC';
+    if (offer.webrtc && (rtcOnly || (offer.prefer_webrtc && this.o.transport !== 'quic'))) {
+      rtcError = await this.tryRtc(offer.session_id, gen);
+      if (rtcError === null) return;
+    }
     let res;
     try {
-      if (this.o.transport === 'webrtc') throw new RaceError('all-candidates-timeout', offer.webrtc ? 'WebRTC' : 'the robot does not offer WebRTC');
+      if (rtcOnly) throw new RaceError('all-candidates-timeout', rtcError ?? '');
       res = await raceCandidates(offer.candidates ?? [], offer.cert_fingerprints ?? [], { timeoutMs: p2pDeadlineMs(offer.p2p_hint) });
     } catch (e) {
       const err = e instanceof RaceError ? e : new RaceError('handshake-timeout', String((e as Error)?.message ?? e));
@@ -159,13 +172,11 @@ export class Engine {
       if (this.closed || gen !== this.raceGen) return;
       // Both ends probe with WebRTC, so it gets through where QUIC cannot, and
       // it is still direct (ADR 0014).
-      if (offer.webrtc && this.o.transport !== 'quic') {
-        this.sink({ t: 'state', state: 'connecting', detail: 'WebRTC' });
-        const port = await new Promise<MessagePort | string>((r) => { this.gotRtc = r; this.sink({ t: 'want-rtc', sessionId: offer.session_id }); });
-        if (this.closed || gen !== this.raceGen) { if (typeof port !== 'string') new WebRtcTransport(port).close(); return; }
-        if (typeof port !== 'string') { await this.attach(new WebRtcTransport(port)); return; }
-        failure.detail = this.o.transport === 'webrtc' ? `WebRTC: ${port}` : `${err.message}; WebRTC: ${port}`;
+      if (rtcError === null && this.o.transport !== 'quic') {
+        rtcError = await this.tryRtc(offer.session_id, gen);
+        if (rtcError === null) return;
       }
+      if (offer.webrtc && rtcError) failure.detail = rtcOnly ? `WebRTC: ${rtcError}` : `${err.message}; WebRTC: ${rtcError}`;
       const relay = offer.relay;
       if (!relay || this.o.relay === false) {
         this.sink({ t: 'p2p-failed', failure });
@@ -195,6 +206,16 @@ export class Engine {
     await this.attach(new WebTransportTransport(res.wt, res.label));
   }
 
+  /** Connect over WebRTC. `null` when it did, or when this attempt no longer counts; otherwise why not. */
+  private async tryRtc(sessionId: string, gen: number): Promise<string | null> {
+    this.sink({ t: 'state', state: 'connecting', detail: 'WebRTC' });
+    const port = await new Promise<MessagePort | string>((r) => { this.gotRtc = r; this.sink({ t: 'want-rtc', sessionId }); });
+    if (this.closed || gen !== this.raceGen) { if (typeof port !== 'string') new WebRtcTransport(port).close(); return null; }
+    if (typeof port === 'string') return port;
+    await this.attach(new WebRtcTransport(port));
+    return null;
+  }
+
   private gotRtc: (port: MessagePort | string) => void = () => {};
   /** The page's answer to `want-rtc`: the connection, or why there is none. */
   rtc(port: MessagePort | string): void { this.gotRtc(port); }
@@ -207,6 +228,7 @@ export class Engine {
       // Received, repaired, buffered and decoded by the browser: only to be shown.
       t.onPicture = (f) => {
         if (this.transport !== t) { f.close(); return; }
+        this.quiet = 0;
         this.stats.framesDecoded++;
         this.stats.note(0, 0, 1);
         this.picturesShown++;
@@ -235,7 +257,13 @@ export class Engine {
     // Pilot speaks first — the agent learns the stream id from this line.
     this.control.send({ type: 'hello', proto: 2, session_id: this.sessionId, client: { kind: 'browser', name: this.o.clientName ?? '@seyd/core', version: '0.1.0' }, token: this.o.token, streams: 1 });
     this.timers.push(setInterval(() => this.control?.send({ type: 'ping', t1: nowUs() }), 1000));
-    this.timers.push(setInterval(() => { this.emitDatagramLimit(); this.emitStats(); }, 500));
+    this.quiet = 0;
+    this.timers.push(setInterval(() => {
+      // A phone that changes network gets no word of it, and the transport's own
+      // timeout is 10 s. Counted in ticks, so that a page that slept is not hasty.
+      if (++this.quiet > QUIET_TICKS) { this.onTransportClosed('nothing heard from the robot'); return; }
+      this.emitDatagramLimit(); this.emitStats();
+    }, 500));
     this.timers.push(setInterval(() => this.sendPilotStats(), 1000));
   }
 
@@ -292,6 +320,7 @@ export class Engine {
   // ── control stream ──────────────────────────────────────────────────────
 
   private onControl(m: ControlMessage): void {
+    this.quiet = 0;
     switch (m.type) {
       case 'welcome': {
         this.channels = (m.channels as ChannelInfo[]) ?? this.channels;
@@ -479,6 +508,7 @@ export class Engine {
   }
 
   private onDatagram(u8: Uint8Array): void {
+    this.quiet = 0;
     this.stats.chunksRx++;
     this.stats.bytesRx += u8.byteLength;
     const p = parseChunk(u8);

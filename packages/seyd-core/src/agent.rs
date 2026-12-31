@@ -56,6 +56,11 @@ pub struct AgentConfig {
     /// to be H.264; a robot whose first video channel is anything else does not
     /// offer it.
     pub webrtc: bool,
+    /// Ask pilots to try WebRTC first and QUIC when that fails, the other way
+    /// round from the default. For a robot whose visitors mostly come from
+    /// iPhones, where a QUIC attempt costs 10 s before it gives up. A pilot that
+    /// names its `transport` itself is not affected.
+    pub prefer_webrtc: bool,
     /// Admit pilots that present no session token (ADR 0012). For a local
     /// development cloud, which accepts pilots without one; never for a robot
     /// that moves or a camera that matters. `SEYD_ALLOW_ANONYMOUS_PILOTS=1`
@@ -87,6 +92,7 @@ impl Default for AgentConfig {
             agent_version: concat!("seyd-core/", env!("CARGO_PKG_VERSION")).into(),
             relay: true,
             webrtc: true,
+            prefer_webrtc: false,
             allow_anonymous_pilots: false,
             message_share: DEFAULT_MESSAGE_SHARE,
         }
@@ -232,6 +238,7 @@ impl Agent {
                 cfg.max_sessions,
                 cfg.relay,
                 offers_webrtc(&cfg, &specs),
+                cfg.prefer_webrtc,
             )?)
             .await;
 
@@ -642,6 +649,7 @@ async fn announce(lc: &mut Lifecycle, host: &mpsc::Sender<AgentEvent>) -> bool {
         lc.cfg.max_sessions,
         lc.cfg.relay,
         offers_webrtc(&lc.cfg, &lc.specs),
+        lc.cfg.prefer_webrtc,
     ) {
         Ok(a) => {
             let report = a.nat_report.clone();
@@ -794,6 +802,7 @@ fn build_announce(
     max_sessions: u32,
     relay: bool,
     webrtc: bool,
+    prefer_webrtc: bool,
 ) -> anyhow::Result<Announce> {
     Ok(Announce {
         candidates: gathered
@@ -830,6 +839,7 @@ fn build_announce(
         max_sessions,
         relay,
         webrtc,
+        prefer_webrtc: webrtc && prefer_webrtc,
     })
 }
 

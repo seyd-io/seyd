@@ -54,6 +54,9 @@ pub struct Announce {
     /// Whether this robot answers WebRTC offers (ADR 0014).
     #[serde(default)]
     pub webrtc: bool,
+    /// Whether it asks pilots to try WebRTC before QUIC.
+    #[serde(default)]
+    pub prefer_webrtc: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -166,6 +169,7 @@ mod tests {
             max_sessions: 4,
             relay: true,
             webrtc: true,
+            prefer_webrtc: false,
         };
         let v = serde_json::to_value(Outbound::Announce(a)).unwrap();
         assert_eq!(v["type"], "announce");
