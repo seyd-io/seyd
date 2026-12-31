@@ -27,6 +27,9 @@ others watch.
 The telemetry says `simulated: true`, which is how the page knows to say that
 this drone is not a real one. The picture says so too.
 
+The world has the colours of the landing page's scene (`docs/design.md`); they are
+at the top of `src/world.rs`, and the light is in `src/shader.wgsl`.
+
 ## Rules it keeps
 
 - **Commands** (`src/flight.rs`): only the four axes, `takeoff` and `land` are

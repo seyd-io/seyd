@@ -190,7 +190,9 @@ Agent `NatReport` in `announce` (refreshed on network change): ipv4 `{local, pub
 **As built (rewritten 2026-12-28): the landing page is `web/demo/index.html`**,
 served at `/` by seyd-signal together with the pilot page and the console. It
 gets the product idea (Context, above) across to an engineer who has a robot
-network to publish: a scene of the video-operator-control loop; why Seyd treats
+network to publish: a scene of the video-operator-control loop, which goes from
+place to place (under the sea, a wind farm, a city, a wetland) and changes its
+kind of connection with each; why Seyd treats
 video differently from a VPN or a general relay; what gets published from a
 camera, ROS 2 or DDS system; every way in, on the robot and in the app; how the
 same setup grows into QoS profiles, encoder control, simulcast, own login and

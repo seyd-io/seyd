@@ -1,7 +1,7 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
 import '@seyd/web';
-import { mountThemeSwitch } from '@seyd/theme';
+import '@seyd/theme';
 import type { SeydSession } from '@seyd/core';
 import type { SeydConnectErrorElement, SeydHudElement, SeydVideoElement } from '@seyd/web';
 import { PtzController } from './ptz.js';
@@ -37,7 +37,6 @@ const endedEl = document.getElementById('ended')!;
 const padEl = document.getElementById('pad')!;
 document.getElementById('robot')!.textContent = ROBOT_ID;
 qosSelect.value = qos;
-mountThemeSwitch(document.getElementById('theme-switch')!);
 
 let ptz: PtzController | null = null;
 let flight: FlightController | null = null;

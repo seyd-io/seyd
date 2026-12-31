@@ -1,6 +1,7 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
-// One light, one shadow map, a sea that only exists here, and haze.
+// One light, one shadow map, a sea that only exists here, and haze. An evening in
+// the greens of the landing page's scene; the palette itself is in world.rs.
 
 struct Scene {
   view: mat4x4<f32>,
@@ -67,9 +68,9 @@ fn noise(p: vec2<f32>) -> f32 {
 fn sky(d: vec3<f32>) -> vec3<f32> {
   let up = max(d.y, 0.0);
   let s = max(dot(d, scene.sun.xyz), 0.0);
-  var c = mix(vec3(0.62, 0.76, 0.88), vec3(0.12, 0.32, 0.66), pow(up, 0.55));
-  c += vec3(1.0, 0.72, 0.42) * (0.16 * pow(s, 6.0) + 0.35 * pow(s, 60.0));
-  return c + vec3(1.0, 0.9, 0.7) * smoothstep(0.9994, 0.9997, s) * 3.0;
+  var c = mix(vec3(0.048, 0.170, 0.125), vec3(0.005, 0.017, 0.013), pow(up, 0.42));
+  c += vec3(0.50, 0.42, 0.26) * (0.10 * pow(s, 8.0) + 0.30 * pow(s, 70.0));
+  return c + vec3(1.0, 0.95, 0.8) * smoothstep(0.9990, 0.9994, s) * 2.0;
 }
 
 fn lit(world: vec3<f32>, facing: f32) -> f32 {
@@ -108,13 +109,13 @@ fn sea(world: vec3<f32>, depth: f32, toward: vec3<f32>, far: f32) -> vec3<f32> {
   var r = reflect(-toward, n);
   r.y = abs(r.y);
   let clear = exp(-max(depth, 0.0) / 4.5);
-  let body = mix(vec3(0.012, 0.10, 0.17), vec3(0.10, 0.46, 0.44), clear);
+  let body = mix(vec3(0.007, 0.036, 0.027), vec3(0.036, 0.17, 0.12), clear);
   var c = mix(body, sky(r), fresnel * 0.85);
   c += vec3(1.0, 0.85, 0.6) * pow(max(dot(r, scene.sun.xyz), 0.0), 300.0) * 0.4;
   // Foam where the waves run up the beach.
   let run = depth + 0.35 * sin(t * 0.8 + noise(world.xz / 14.0) * 9.0);
   let foam = smoothstep(1.25, 0.1, run) * smoothstep(0.35, 0.7, noise(world.xz / 1.6 + t * 0.25) + 0.35 * clear);
-  return mix(c, vec3(0.86, 0.92, 0.93), foam * 0.8);
+  return mix(c, vec3(0.34, 0.50, 0.44), foam * 0.7);
 }
 
 fn finish(c: vec3<f32>) -> vec4<f32> {
@@ -138,10 +139,10 @@ fn finish(c: vec3<f32>) -> vec4<f32> {
   } else if (v.kind == 2.0) {
     c = v.color * (0.75 + 0.35 * sun);
   } else if (v.kind == 3.0) {
-    c = mix(vec3(0.62, 0.70, 0.80), vec3(1.0, 0.97, 0.92), 0.45 + 0.35 * n.y + 0.3 * sun);
+    c = mix(vec3(0.018, 0.070, 0.052), vec3(0.105, 0.21, 0.17), 0.45 + 0.35 * n.y + 0.3 * sun);
   } else {
-    let bounce = mix(vec3(0.20, 0.19, 0.16), vec3(0.36, 0.47, 0.62), n.y * 0.5 + 0.5);
-    c = v.color * (vec3(2.3, 1.98, 1.55) * sun * lit(v.world, sun) + bounce * 1.15);
+    let bounce = mix(vec3(0.05, 0.08, 0.065), vec3(0.20, 0.32, 0.27), n.y * 0.5 + 0.5);
+    c = v.color * (vec3(1.20, 1.10, 0.90) * sun * lit(v.world, sun) + bounce * 1.15);
   }
   let reach = select(1500.0, 3800.0, v.kind == 3.0);
   let haze = 1.0 - exp(-pow(far / reach, 1.6));

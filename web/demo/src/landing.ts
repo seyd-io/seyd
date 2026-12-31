@@ -17,9 +17,11 @@ mountVideoLanes(
   { canvas: el('lane-seyd') as HTMLCanvasElement, state: el('s-seyd') },
 );
 // Three.js is most of the page's weight, so it loads after the text is up.
-// Without WebGL the hero is its text on the dark ground.
+// Without WebGL the hero is its text on the dark ground, without the buttons for its places.
 void import('./loop-scene')
-  .then((m) => m.mountLoopScene(el('stage'), { operator: el('l-operator'), network: el('l-network'), link: el('l-link'), ship: el('l-ship'), rov: el('l-rov') }))
+  .then((m) => m.mountLoopScene(el('stage'), { operator: el('l-operator'), network: el('l-network'), link: el('l-link'), uplink: el('l-uplink'), station: el('l-station'), machine: el('l-machine') },
+    [...document.querySelectorAll<HTMLButtonElement>('#places button')]))
+  .then(() => { el('places').hidden = false; })
   .catch((e) => console.warn('hero scene unavailable:', e));
 
 // ── the robots anyone may drive, from the public robot list ──────────────

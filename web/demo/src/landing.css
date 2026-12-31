@@ -40,6 +40,8 @@ main .hero :is(h1, h2, h3, strong), main .video :is(h1, h2, h3, strong) { color:
 .stage { position: absolute; inset: 0; overflow: hidden; }
 .stage canvas { position: absolute; inset: 0; opacity: 0; transition: opacity 0.9s; }
 .stage.ready canvas { opacity: 1; }
+/* keeps the text readable whatever passes behind it */
+@media (min-width: 1041px) { .stage::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, color-mix(in srgb, var(--night) 62%, transparent) 20%, transparent 46%); } }
 .hero .wrap { position: relative; padding: 64px 0; pointer-events: none; }
 .hero .wrap > * { max-width: 520px; }
 .hero .wrap a { pointer-events: auto; }
@@ -47,15 +49,18 @@ main .hero h1 { font-size: clamp(40px, 5vw, 66px); font-weight: 600; line-height
 main .hero .lead { margin-top: 22px; font-size: 19px; line-height: 1.55; color: var(--seyd-on-scrim-2); }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
 main .hero a.button:not(.primary) { background: transparent; color: var(--seyd-on-scrim); border-color: color-mix(in srgb, var(--seyd-on-scrim) 38%, transparent); }
-.hint { margin-top: 26px; font-size: 14.5px; }
+.hint { margin-top: 14px; font-size: 14.5px; }
 .labels { opacity: 0; transition: opacity 0.9s; }
 .ready .labels { opacity: 1; }
 .labels span { position: absolute; left: 0; top: 0; z-index: 1; font-size: 14.5px; line-height: 1; color: var(--seyd-on-scrim-2); white-space: nowrap; pointer-events: none; }
-#l-operator { margin-top: -24px; }
-#l-network { margin-top: -7px; }
-.labels #l-link { margin: -28px 0 0 -72px; color: var(--seyd-on-scrim); }
-#l-ship { margin: 14px 0 0 -40px; }
-#l-rov { margin: -8px 0 0 44px; }
+.labels :is(#l-link, #l-uplink) { color: var(--seyd-on-scrim); }
+#l-uplink, #l-station, #l-machine { transition: opacity 0.3s; }
+.moving :is(#l-uplink, #l-station, #l-machine) { opacity: 0; }
+.places { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 22px; }
+.places[hidden] { display: none; }
+main .places button { pointer-events: auto; padding: 8px 0 5px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; font-size: 15px; color: var(--seyd-on-scrim-2); }
+main .places button:hover { color: var(--seyd-on-scrim); }
+main .places button[aria-pressed="true"] { color: var(--seyd-on-scrim); border-color: var(--live); }
 
 /* robots online now */
 .live { padding: 88px 0 80px; }
@@ -165,8 +170,7 @@ footer nav a { color: var(--seyd-ink-2); }
 }
 /* on a narrow window the scene sits below the text */
 @media (max-width: 1040px) {
-  #l-ship { margin: -62px 0 0 -74px; }
-  #l-rov { margin-left: 24px; }
+  #l-station { display: none; } /* no room for it */
   .hero { display: flex; flex-direction: column; align-items: stretch; min-height: 0; }
   .hero .wrap { padding: 44px 0 20px; order: -1; }
   .stage { position: relative; inset: auto; height: 460px; }
@@ -196,4 +200,4 @@ footer nav a { color: var(--seyd-ink-2); }
   .agent blockquote { font-size: 20px; }
   .tabs { gap: 22px; }
 }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .pulse { animation: none; display: none; } .stage canvas, .labels { transition: none; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .pulse { animation: none; display: none; } .stage canvas, .labels, .labels span { transition: none; } }

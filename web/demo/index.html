@@ -34,7 +34,7 @@
   <main id="main">
     <section class="hero" id="hero">
       <div class="stage" id="stage" aria-hidden="true">
-        <div class="labels"><span id="l-operator">Remote operator</span><span id="l-network">Public internet</span><span id="l-link">Direct, encrypted link</span><span id="l-ship">Research ship</span><span id="l-rov">ROV</span></div>
+        <div class="labels"><span id="l-operator">Remote operator</span><span id="l-network">Public internet</span><span id="l-link">Direct, encrypted link</span><span id="l-uplink"></span><span id="l-station"></span><span id="l-machine"></span></div>
       </div>
       <div class="wrap">
         <h1>Take your robot's network online.</h1>
@@ -42,6 +42,12 @@
         <div class="actions">
           <a class="button primary" href="./docs/start/quickstart/">Get started</a>
           <a class="button" href="#live">Drive a live robot</a>
+        </div>
+        <div class="places" id="places" role="group" aria-label="Where the robot is in the illustration" hidden>
+          <button type="button" aria-pressed="true">Under the sea</button>
+          <button type="button" aria-pressed="false">Wind farm</button>
+          <button type="button" aria-pressed="false">City</button>
+          <button type="button" aria-pressed="false">Wetland</button>
         </div>
         <p class="hint">An illustration, not live video.</p>
       </div>

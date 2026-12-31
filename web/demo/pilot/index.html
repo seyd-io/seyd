@@ -12,8 +12,16 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2714%27 fill=%27%2312a37a%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%275%27 fill=%27white%27/%3E%3C/svg%3E">
   <style>
     /* Page layout only; tokens, type and components come from @seyd/theme (docs/design.md).
-       The chrome follows the theme; everything drawn over the picture uses the scrim tokens. */
+       The page is dark in both themes, like the landing page's opening that leads here:
+       header and footer get the scrim tokens under the names the components use. */
     html, body { height: 100%; }
+    #app { --night: color-mix(in srgb, var(--seyd-on-scrim) 4%, color-mix(in srgb, var(--seyd-accent) 13%, black)); background: var(--night); }
+    header, footer { color-scheme: dark; color: var(--seyd-on-scrim-2);
+      --seyd-surface: var(--night); --seyd-surface-2: color-mix(in srgb, var(--seyd-on-scrim) 9%, var(--night)); --seyd-bg: var(--night);
+      --seyd-ink: var(--seyd-on-scrim); --seyd-ink-2: var(--seyd-on-scrim-2); --seyd-muted: var(--seyd-on-scrim-2);
+      --seyd-line: color-mix(in srgb, var(--seyd-on-scrim) 16%, var(--night));
+      --live: color-mix(in srgb, var(--seyd-accent) 78%, var(--seyd-on-scrim)); }
+    header .danger { --seyd-danger: color-mix(in srgb, red 45%, var(--seyd-on-scrim)); }
     #app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; height: 100dvh; }
     header, footer { display: flex; gap: 14px; align-items: center; padding: 8px 14px; background: var(--seyd-surface); }
     header { border-bottom: 1px solid var(--seyd-line); }
@@ -21,15 +29,14 @@
     header .robot { font-family: var(--seyd-font-mono); font-size: 12.5px; color: var(--seyd-ink-2); }
     header .spacer { flex: 1; }
     header label { display: inline-flex; align-items: center; gap: 6px; font-family: var(--seyd-font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--seyd-muted); }
-    main { position: relative; min-height: 0; background: #000; }
-    seyd-video { width: 100%; height: 100%; }
+    main { position: relative; min-height: 0; background: var(--night); }
+    seyd-video { width: 100%; height: 100%; background: transparent; }
     seyd-hud { position: absolute; top: 10px; left: 10px; }
     seyd-connect-error { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); }
     .overlay { position: absolute; font-size: 12px; line-height: 1.4; padding: 4px 9px; border-radius: var(--seyd-radius-sm); background: var(--seyd-scrim); color: var(--seyd-on-scrim-2); }
     .notice { right: 10px; bottom: 10px; }
     .lan-hint { left: 10px; bottom: 10px; max-width: 520px; color: var(--seyd-amber); }
-    footer #sensor { color: var(--seyd-accent); }
-    footer .theme-switch { margin-left: auto; }
+    footer #sensor, header .tag.on { color: var(--live); }
     .ended { position: absolute; inset: 0; margin: auto; width: min(360px, calc(100% - 24px)); height: fit-content; padding: 20px; text-align: center;
       border-radius: var(--seyd-radius-sm); background: var(--seyd-surface); color: var(--seyd-ink); font-size: 15px; line-height: 1.5; }
     .ended[hidden] { display: none; }
@@ -78,7 +85,7 @@
       <div id="touch" hidden></div>
       <div class="ended" id="ended" role="alertdialog" aria-labelledby="ended-why" hidden><p id="ended-why"></p><button id="again" type="button">Connect again</button></div>
     </main>
-    <footer><span id="hint">SPACE — snapshot · S — stats</span><span id="sensor"></span><span id="pad"></span><span id="theme-switch"></span></footer>
+    <footer><span id="hint">SPACE — snapshot · S — stats</span><span id="sensor"></span><span id="pad"></span></footer>
   </div>
   <script type="module" src="../src/main.ts"></script>
 </body>

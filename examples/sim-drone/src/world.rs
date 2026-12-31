@@ -218,9 +218,17 @@ impl Mesh {
         self.tri([at(-w, -0.3, d), at(w, -0.3, d), ridge[0]], wall, LIT);
         self.tri([at(w, -0.3, -d), at(-w, -0.3, -d), ridge[1]], wall, LIT);
         // Windows and a door, a hand's breadth outside the wall.
-        let glass = Vec3::new(0.10, 0.16, 0.22);
+        let glass = blend(NIGHT, LIVE, 0.25);
         let (fx, fz) = (size.x / 2.0 + 0.04, size.z / 2.0 + 0.04);
         let low = |x: f32, y: f32, z: f32| at(x, y - size.y, z);
+        // Somebody is at home behind most of them.
+        let pane = |i: i32| {
+            if hash(base.x as i32 * 5 + i, base.z as i32) < 0.6 {
+                (SAND * 2.2, GLOW)
+            } else {
+                (glass, LIT)
+            }
+        };
         for side in [1.0f32, -1.0] {
             for x in [-0.25f32, 0.25] {
                 let (l, r) = (x * size.x - 0.6 * side, x * size.x + 0.6 * side);
@@ -231,7 +239,8 @@ impl Mesh {
                     low(r, 2.6, z),
                     low(l, 2.6, z),
                 ];
-                self.quad(q, glass, LIT);
+                let (color, kind) = pane((x * 8.0 + side) as i32);
+                self.quad(q, color, kind);
             }
             for z in [-0.28f32, 0.0, 0.28] {
                 let (l, r) = (z * size.z + 0.6 * side, z * size.z - 0.6 * side);
@@ -242,15 +251,16 @@ impl Mesh {
                     low(x, 2.6, r),
                     low(x, 2.6, l),
                 ];
-                self.quad(q, glass, LIT);
+                let (color, kind) = pane((z * 9.0 + side * 20.0) as i32);
+                self.quad(q, color, kind);
             }
         }
     }
     fn tree(&mut self, at: Vec3, h: f32, pine: bool, shade: f32) {
-        let bark = Vec3::new(0.24, 0.15, 0.09);
+        let bark = blend(NIGHT, SAND, 0.4);
         self.tube(at - Vec3::Y, h * 0.3 + 1.0, (h * 0.05, h * 0.04), 5, bark);
         if pine {
-            let green = Vec3::new(0.05, 0.19, 0.10) * shade;
+            let green = blend(blend(NIGHT, LIVE, 0.52), PALE, 0.06) * shade;
             for (k, r) in [(0.18, 0.27), (0.42, 0.21), (0.66, 0.14)] {
                 self.tube(
                     at + Vec3::Y * h * k,
@@ -261,7 +271,7 @@ impl Mesh {
                 );
             }
         } else {
-            let green = Vec3::new(0.17, 0.31, 0.07) * shade;
+            let green = blend(blend(NIGHT, LIVE, 0.68), SAND, 0.1) * shade;
             self.blob(
                 at + Vec3::Y * h * 0.62,
                 Vec3::new(0.33, 0.38, 0.33) * h,
@@ -327,8 +337,18 @@ impl Mesh {
     }
 }
 
-const WHITE: Vec3 = Vec3::new(0.83, 0.83, 0.80);
-const RED: Vec3 = Vec3::new(0.62, 0.09, 0.06);
+// The colours of the landing page's scene (web/demo/src/places/kit.ts), as light:
+// a dark green, the green of a live link, near-white and sand.
+const NIGHT: Vec3 = Vec3::new(0.0033, 0.0110, 0.0080);
+const LIVE: Vec3 = Vec3::new(0.050, 0.352, 0.235);
+const PALE: Vec3 = Vec3::new(0.799, 0.855, 0.838);
+const SAND: Vec3 = Vec3::new(0.597, 0.462, 0.254);
+
+/// Mixed as the eye sees it, as the page does.
+fn blend(a: Vec3, b: Vec3, k: f32) -> Vec3 {
+    let eye = |c: Vec3| c.powf(1.0 / 2.2);
+    eye(a).lerp(eye(b), k).powf(2.2)
+}
 
 impl World {
     pub fn new() -> Self {
@@ -483,14 +503,8 @@ impl World {
     fn buildings(&mut self, m: &mut Mesh) {
         // The pad: a dark disc with a white ring and an H.
         let pad = self.pad;
-        m.tube(pad - Vec3::Y, 1.12, (6.4, 6.4), 28, Vec3::splat(0.62));
-        m.tube(
-            pad - Vec3::Y,
-            1.16,
-            (5.8, 5.8),
-            28,
-            Vec3::new(0.10, 0.12, 0.14),
-        );
+        m.tube(pad - Vec3::Y, 1.12, (6.4, 6.4), 28, LIVE);
+        m.tube(pad - Vec3::Y, 1.16, (5.8, 5.8), 28, blend(NIGHT, PALE, 0.2));
         let turn = -self.pad_heading;
         let (s, c) = turn.sin_cos();
         for (x, z, w, d) in [
@@ -499,7 +513,7 @@ impl World {
             (0.0, 0.0, 2.6, 0.7),
         ] {
             let at = pad + Vec3::new(c * x + s * z, 0.1, c * z - s * x);
-            m.cuboid(at, Vec3::new(w, 0.1, d), turn, WHITE);
+            m.cuboid(at, Vec3::new(w, 0.1, d), turn, PALE);
         }
         self.stand(PAD, 5.0, pad.y + 0.2);
 
@@ -509,10 +523,16 @@ impl World {
             self.ground(LIGHTHOUSE.x, LIGHTHOUSE.y),
             LIGHTHOUSE.y,
         );
-        m.tube(base - Vec3::Y * 2.0, 3.0, (5.2, 4.8), 14, Vec3::splat(0.42));
+        m.tube(
+            base - Vec3::Y * 2.0,
+            3.0,
+            (5.2, 4.8),
+            14,
+            blend(NIGHT, PALE, 0.5),
+        );
         for k in 0..6 {
             let (y, r) = (1.0 + k as f32 * 4.0, 3.5 - k as f32 * 0.24);
-            let color = if k % 2 == 0 { WHITE } else { RED };
+            let color = if k % 2 == 0 { PALE } else { LIVE };
             m.tube(base + Vec3::Y * y, 4.0, (r, r - 0.24), 14, color);
         }
         let top = base + Vec3::Y * 25.0;
@@ -524,21 +544,21 @@ impl World {
             10,
             Vec3::new(1.0, 0.88, 0.5),
         );
-        m.tube(top + Vec3::Y * 3.2, 1.9, (2.3, 0.0), 14, RED);
+        m.tube(top + Vec3::Y * 3.2, 1.9, (2.3, 0.0), 14, LIVE);
         self.stand(LIGHTHOUSE, 4.0, top.y + 5.5);
         let at = base + Vec3::new(-10.0, 0.0, 3.0);
-        m.house(at, Vec3::new(5.5, 3.2, 8.0), 0.4, WHITE, RED);
+        m.house(at, Vec3::new(5.5, 3.2, 8.0), 0.4, PALE, LIVE);
         self.stand(Vec2::new(at.x, at.z), 4.0, at.y + 6.0);
 
         // The village: rows that follow the shore, with a church.
         let walls = [
-            WHITE,
-            Vec3::new(0.60, 0.12, 0.08),
-            Vec3::new(0.78, 0.58, 0.24),
-            Vec3::new(0.32, 0.46, 0.55),
-            WHITE,
+            PALE,
+            blend(LIVE, PALE, 0.12),
+            SAND,
+            blend(NIGHT, LIVE, 0.75),
+            PALE,
         ];
-        let roofs = [Vec3::new(0.36, 0.14, 0.09), Vec3::new(0.15, 0.16, 0.18)];
+        let roofs = [blend(NIGHT, LIVE, 0.45), blend(NIGHT, PALE, 0.28)];
         for row in 0..4 {
             for k in 0..6 {
                 let (a, b) = (hash(row * 31 + k, 5), hash(k, row * 17 + 3));
@@ -563,15 +583,15 @@ impl World {
             self.ground(VILLAGE.x, VILLAGE.y),
             VILLAGE.y - 9.0,
         );
-        m.house(at, Vec3::new(8.0, 6.5, 16.0), 0.0, WHITE, roofs[1]);
-        m.cuboid(at + Vec3::Z * 9.5, Vec3::new(4.4, 13.0, 4.4), 0.0, WHITE);
+        m.house(at, Vec3::new(8.0, 6.5, 16.0), 0.0, PALE, roofs[1]);
+        m.cuboid(at + Vec3::Z * 9.5, Vec3::new(4.4, 13.0, 4.4), 0.0, PALE);
         let spire = at + Vec3::new(0.0, 13.0, 9.5);
         m.tube(spire, 8.0, (3.2, 0.0), 4, roofs[1]);
         self.stand(Vec2::new(at.x, at.z), 8.0, at.y + 11.0);
         self.stand(Vec2::new(at.x, at.z + 9.5), 2.5, at.y + 21.0);
 
         // The pier, from the village out over the water.
-        let wood = Vec3::new(0.36, 0.25, 0.16);
+        let wood = blend(NIGHT, SAND, 0.62);
         let mut z = VILLAGE.y + 40.0;
         while z < VILLAGE.y + 132.0 {
             if self.ground(VILLAGE.x, z) < 2.2 {
@@ -599,19 +619,13 @@ impl World {
         // Wind turbines in the sea.
         for t in TURBINES {
             let at = Vec3::new(t.x, 0.0, t.y);
-            m.tube(
-                at - Vec3::Y * 9.0,
-                12.0,
-                (2.6, 2.6),
-                12,
-                Vec3::new(0.85, 0.62, 0.08),
-            );
-            m.tube(at + Vec3::Y * 3.0, HUB - 3.0, (1.7, 1.0), 14, WHITE);
+            m.tube(at - Vec3::Y * 9.0, 12.0, (2.6, 2.6), 12, LIVE);
+            m.tube(at + Vec3::Y * 3.0, HUB - 3.0, (1.7, 1.0), 14, PALE);
             m.cuboid(
                 at + Vec3::new(0.0, HUB - 1.2, 0.8),
                 Vec3::new(2.4, 2.6, 6.5),
                 0.0,
-                WHITE,
+                PALE,
             );
             self.stand(t, 2.5, HUB + 2.0);
         }
@@ -686,9 +700,9 @@ impl World {
         for (i, r) in self.rings.iter().enumerate() {
             let pulse = 1.0 + 0.05 * (t * 3.0).sin();
             let (tint, size) = if i == next {
-                (Vec3::new(1.0, 0.42, 0.05), pulse)
+                (Vec3::new(1.5, 1.02, 0.42), pulse)
             } else {
-                (Vec3::new(0.75, 0.86, 0.90), 0.8)
+                (LIVE * 1.5, 0.8)
             };
             let m = Mat4::from_translation(r.pos) * Mat4::from_rotation_y(-r.yaw);
             put(RING, m * Mat4::from_scale(Vec3::splat(size)), tint);
@@ -723,11 +737,12 @@ impl World {
 fn soil(p: Vec3, up: f32) -> Vec3 {
     let n = fractal(Vec2::new(p.x, p.z) / 24.0);
     let grain = 0.9 + 0.2 * hash(p.x as i32 * 3, p.z as i32 * 5);
-    let sand = Vec3::new(0.66, 0.55, 0.36);
-    let grass = Vec3::new(0.20, 0.34, 0.09).lerp(Vec3::new(0.33, 0.40, 0.12), n);
-    let heath = Vec3::new(0.27, 0.27, 0.13);
-    let rock = Vec3::new(0.31, 0.29, 0.27);
-    let snow = Vec3::new(0.86, 0.89, 0.93);
+    let sand = SAND * 0.8;
+    let grass = blend(blend(NIGHT, LIVE, 0.46), SAND, 0.1);
+    let grass = grass.lerp(blend(blend(NIGHT, LIVE, 0.6), SAND, 0.17), n);
+    let heath = blend(blend(NIGHT, LIVE, 0.5), SAND, 0.35);
+    let rock = blend(blend(NIGHT, PALE, 0.42), SAND, 0.2);
+    let snow = PALE * 0.9;
     let mut c = sand.lerp(grass, smooth(2.2, 4.0, p.y + n * 1.5));
     c = c.lerp(heath, smooth(38.0, 62.0, p.y + n * 14.0));
     c = c.lerp(rock, smooth(0.84, 0.68, up) * smooth(3.0, 9.0, p.y));
@@ -741,7 +756,7 @@ fn soil(p: Vec3, up: f32) -> Vec3 {
 
 fn rotor() -> Vec<Vertex> {
     let mut m = Mesh(Vec::new());
-    m.blob(Vec3::ZERO, Vec3::splat(1.5), WHITE, LIT, 8);
+    m.blob(Vec3::ZERO, Vec3::splat(1.5), PALE, LIT, 8);
     for k in 0..3 {
         let turn = Mat4::from_rotation_z(k as f32 * TAU / 3.0);
         let p = |x: f32, y: f32, z: f32| turn.transform_point3(Vec3::new(x, y, z));
@@ -753,7 +768,7 @@ fn rotor() -> Vec<Vertex> {
                 p(0.25 * s, 23.0, z),
                 p(-0.2 * s, 23.0, z),
             ];
-            m.quad(a, WHITE, LIT);
+            m.quad(a, PALE, LIT);
         }
     }
     m.0
@@ -761,7 +776,7 @@ fn rotor() -> Vec<Vertex> {
 
 fn sailboat() -> Vec<Vertex> {
     let mut m = Mesh(Vec::new());
-    m.hull(9.0, 1.5, 1.1, WHITE, Vec3::new(0.45, 0.30, 0.17));
+    m.hull(9.0, 1.5, 1.1, PALE, SAND);
     m.tube(
         Vec3::new(0.0, 1.0, -0.6),
         11.0,
@@ -794,34 +809,28 @@ fn trawler() -> Vec<Vertex> {
         15.0,
         2.6,
         2.0,
-        Vec3::new(0.06, 0.20, 0.36),
-        Vec3::new(0.40, 0.33, 0.26),
+        blend(LIVE, PALE, 0.12),
+        blend(NIGHT, SAND, 0.7),
     );
     m.cuboid(
         Vec3::new(0.0, 2.0, -1.0),
         Vec3::new(3.4, 3.0, 4.0),
         0.0,
-        WHITE,
+        PALE,
     );
     m.cuboid(
         Vec3::new(0.0, 3.6, -1.0),
         Vec3::new(3.6, 0.8, 4.1),
         0.0,
-        Vec3::new(0.08, 0.12, 0.16),
+        blend(NIGHT, LIVE, 0.2),
     );
     m.cuboid(
         Vec3::new(0.0, 5.0, -1.0),
         Vec3::new(3.9, 0.3, 4.5),
         0.0,
-        RED,
+        LIVE,
     );
-    m.tube(
-        Vec3::new(0.0, 2.0, 4.0),
-        7.0,
-        (0.18, 0.12),
-        6,
-        Vec3::new(0.8, 0.45, 0.05),
-    );
+    m.tube(Vec3::new(0.0, 2.0, 4.0), 7.0, (0.18, 0.12), 6, SAND);
     m.0
 }
 
@@ -859,7 +868,7 @@ fn bird() -> Vec<Vertex> {
         Vec3::new(1.9, 0.25, 0.25),
         Vec3::new(0.0, 0.0, 0.5),
     );
-    m.tri([a, b, c], WHITE, LIT);
-    m.tri([a, c, b], WHITE, LIT);
+    m.tri([a, b, c], PALE, LIT);
+    m.tri([a, c, b], PALE, LIT);
     m.0
 }
