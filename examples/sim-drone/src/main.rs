@@ -22,6 +22,7 @@ use clap::Parser;
 use flight::{Command, Drone, Freshness, Mode, RESET};
 use render::{Camera, Renderer};
 use seyd_core::{Agent, AgentConfig, AgentEvent, ChannelKind, ChannelSpec, Role, VideoFrame};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -49,6 +50,9 @@ struct Args {
     /// Visitors at once, one of whom flies.
     #[arg(long, default_value_t = 5)]
     max_sessions: u32,
+    /// How long one visit lasts, in minutes. Whoever connects again starts afresh.
+    #[arg(long, default_value_t = 10.0)]
+    max_minutes: f64,
     /// Draw one picture into this file (PPM) and stop: `--picture x.ppm --at 40,30,190,20`.
     #[arg(long)]
     picture: Option<PathBuf>,
@@ -60,7 +64,8 @@ struct Args {
 /// What the network side tells the drone's thread.
 enum Note {
     Command(Command),
-    DriverJoined,
+    /// Until when.
+    DriverJoined(Instant),
     DriverLeft,
     Watching(usize),
     Keyframe,
@@ -131,11 +136,20 @@ async fn main() -> anyhow::Result<()> {
 
     let mut fresh = Freshness::default();
     let mut driver = String::new();
+    let visit = Duration::from_secs_f64(args.max_minutes * 60.0);
+    let mut until: HashMap<String, Instant> = HashMap::new();
+    let mut second = tokio::time::interval(Duration::from_secs(1));
     let mut terminate = terminated();
     loop {
         let ev = tokio::select! {
             ev = events.recv() => ev,
             _ = &mut terminate => None,
+            _ = second.tick() => {
+                for id in until.extract_if(|_, t| *t <= Instant::now()).map(|(id, _)| id) {
+                    agent.end_session(&id, "time-limit");
+                }
+                continue;
+            }
         };
         let Some(ev) = ev else { break };
         let note = match ev {
@@ -164,16 +178,19 @@ async fn main() -> anyhow::Result<()> {
                     "joined"
                 );
                 let _ = tx.send(Note::Watching(agent.session_count()));
+                let end = Instant::now() + visit;
+                until.insert(signal_id.clone(), end);
                 if role != Role::Driver {
                     continue;
                 }
                 driver = signal_id;
                 fresh = Freshness::default();
-                Note::DriverJoined
+                Note::DriverJoined(end)
             }
             AgentEvent::SessionEnded { signal_id, reason } => {
                 tracing::info!(reason, watching = agent.session_count(), "left");
                 let _ = tx.send(Note::Watching(agent.session_count()));
+                until.remove(&signal_id);
                 if signal_id != driver {
                     continue;
                 }
@@ -232,6 +249,7 @@ fn fly(
     let (mut watching, mut alone_since) = (0, start);
     let mut key = true;
     let mut due = start;
+    let mut until = None;
     for n in 0u64.. {
         let mut next = notes.try_recv().ok();
         if watching == 0 && next.is_none() && alone_since.elapsed().as_secs_f64() > RESET {
@@ -243,8 +261,14 @@ fn fly(
         while let Some(note) = next {
             match note {
                 Note::Command(c) => drone.command(c, now),
-                Note::DriverJoined => drone.driver_joined(now, world),
-                Note::DriverLeft => drone.driver_left(now),
+                Note::DriverJoined(end) => {
+                    until = Some(end);
+                    drone.driver_joined(now, world)
+                }
+                Note::DriverLeft => {
+                    until = None;
+                    drone.driver_left(now)
+                }
                 Note::Keyframe => key = true,
                 Note::Bitrate(k) => encoder.set_kbps(k),
                 Note::Watching(n) => {
@@ -265,6 +289,11 @@ fn fly(
             let t = now as f32;
             camera.draw(&eye(&drone, t), t, &world.moving(t, drone.ring), &mut rgba)?;
             captions(&mut rgba, &drone, world);
+            let left = until.map(|t| t.saturating_duration_since(Instant::now()).as_secs());
+            if let Some(s) = left.filter(|s| *s < 60) {
+                let x = render::W as usize - 104;
+                video::caption(&mut rgba, x, 92, 2, &format!("{s} S LEFT"));
+            }
             picture.fill(&rgba);
             let (data, keyframe) = encoder.encode(&picture, std::mem::take(&mut key))?;
             agent.push_video(
@@ -327,7 +356,7 @@ fn captions(rgba: &mut [u8], d: &Drone, world: &World) {
     video::caption(rgba, render::W as usize / 2, low, 3, &text);
 }
 
-/// A sentence, as a JSON string: the pilot page prints it as it is.
+/// A sentence for the pilot page to print, and that none of this is real.
 fn telemetry(d: &Drone, world: &World) -> Vec<u8> {
     let heading = d.yaw.to_degrees().round() as i32 % 360;
     let text = match d.mode {
@@ -341,7 +370,9 @@ fn telemetry(d: &Drone, world: &World) -> Vec<u8> {
             d.rounds,
         ),
     };
-    serde_json::Value::String(text).to_string().into_bytes()
+    serde_json::json!({ "simulated": true, "text": text })
+        .to_string()
+        .into_bytes()
 }
 
 fn picture(world: &World, camera: &Renderer, path: &PathBuf, at: &[f32]) -> anyhow::Result<()> {

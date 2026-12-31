@@ -64,6 +64,13 @@ export class PtzController {
 
   dispose(): void { this.stop(); this.cleanups.forEach((c) => c()); this.cleanups = []; }
 
+  /** An on-screen button in place of a key. */
+  hold(code: string, on: boolean): void {
+    if (code === 'KeyH') { if (on) this.home(); return; }
+    if (on && this.enabled) this.held.add(code); else this.held.delete(code);
+    this.refresh();
+  }
+
   home(): void { if (this.enabled) this.session.send('ptz', { home: true, ts: Date.now() }); }
 
   /** A velocity from a gamepad (main.ts maps the pad); a non-zero pad axis overrides keyboard and drag on that axis. */

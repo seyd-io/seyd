@@ -493,7 +493,8 @@ begins with compiling Rust.
     compiler, reaches live video, and the time it took is written down.
 33. **One set of settings in every form factor.** Add to the C ABI and Python:
     enrolment with a one-time token, `max_bitrate_kbps`, `relay`,
-    `recovery_ladder`; add simulcast layers to Python. Extend the ABI without
+    `recovery_ladder` and ending a session (ADR 0015, Rust only so far); add
+    simulcast layers to Python. Extend the ABI without
     breaking version 1 (ADR 0004). *Done when* a test lists `seydd.toml`'s
     agent and channel keys and fails for one that C or Python cannot set.
 34. **The ROS 2 node** (first half of item 19; needs 31). `seyd_ros` on

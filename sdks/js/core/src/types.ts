@@ -222,5 +222,12 @@ export interface SessionEvents {
   stats: PilotStats;
   error: { message: string; fatal: boolean };
   'p2p-failed': P2pFailure;
+  /**
+   * The robot ended the session (ADR 0015), for example because a visit has a
+   * time limit. `reason` is the robot program's own word, such as `time-limit`.
+   * The session is `closed` and does not reconnect: create a new one, with a
+   * fresh token, when the person asks for it.
+   */
+  ended: { reason: string };
   'video-size': { width: number; height: number };
 }

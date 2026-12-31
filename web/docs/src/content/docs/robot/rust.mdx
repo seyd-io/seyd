@@ -20,6 +20,7 @@ The API is small:
 - **`push_video(channel, VideoFrame)`** and **`push_video_layer`**: hand an encoded picture to the engine. `VideoFrame` is `data`, `keyframe` and `capture_ts_us`. Never blocks; a frame that finds the slot full is dropped by admission control, and keyframes never are.
 - **`push_message(channel, &[u8])`**: a message on a sensor channel, to every pilot. Never blocks. An error means it was refused, because it is too large or the channel does not exist; `Ok` means accepted, not delivered.
 - **`AgentEvent`**: `SessionStarted`, `SessionEnded`, `Command`, `MessageGap`, `RequestedConfig`, `RecoveryRequest`, `LayerChanged`, `SignalConnected`, `SignalDisconnected`, `SignalDenied` and `NatReport`.
+- **`end_session(signal_id, reason)`**: end one pilot's session, for a time limit or a turn that is over ([ADR 0015](/docs/reference/adr/0015-a-robot-can-end-a-session/)). `signal_id` comes from `SessionStarted`. Its commands stop counting at once, the pilot is told the reason and does not reconnect by itself, and `SessionEnded` follows with the same reason. It does not keep anyone out: they may start a new session.
 - **`stop()`**: the maintenance loop exits, the endpoint closes and in-flight sessions are torn down. `Agent` is cheap to clone; every clone refers to the same agent.
 
 Also on the handle: `set_qos_profile`, `set_status`, `session_count`, `counters`, `profile` and `channels`.

@@ -11,16 +11,20 @@ import { SeydSession, SeydSessionOptions, SessionState } from '@seyd/core';
  * stays up for as long as it lasts. `relay="0"` disables the fallback.
  * `transport="webrtc"` or `"quic"` uses only that one; unset tries QUIC, then
  * WebRTC (ADR 0014).
- * Properties: `.session` (SeydSession), `.canvas`.
+ * When the robot ends the session (ADR 0015) it stays closed: listen for
+ * `ended` on `.session`, and put a fresh token on the element to start again.
+ * Properties: `.session` (SeydSession), `.canvas`. The status line can be
+ * styled or moved with `::part(status)`.
  */
 export class SeydVideoElement extends HTMLElement {
   static observedAttributes = ['robot-id', 'signal-url', 'qos', 'token', 'loss', 'burst', 'host', 'trace', 'paths', 'presentation-delay', 'relay', 'transport'];
   session: SeydSession | null = null;
-  readonly canvas: HTMLCanvasElement;
+  /** Where the picture is drawn. Each session gets a new one: read it on `seyd-session`. */
+  canvas: HTMLCanvasElement;
   private statusEl: HTMLDivElement;
   private relayBadge: HTMLDivElement;
   private connected = false;
-  private restartQueued = false;
+  private canvasUsed = false;
   private readonly onPageHide = () => this.stop();
   private readonly onPrerenderingChange = () => this.start();
 
@@ -53,7 +57,7 @@ export class SeydVideoElement extends HTMLElement {
         .relay-badge[hidden] { display: none; }
         ::slotted(*) { position: absolute; }
       </style>
-      <canvas></canvas><div class="status">Idle</div><div class="relay-badge" hidden title="No direct connection; video is carried through the Seyd cloud relay (higher latency)">RELAY via cloud</div><slot></slot>`;
+      <canvas></canvas><div class="status" part="status">Idle</div><div class="relay-badge" hidden title="No direct connection; video is carried through the Seyd cloud relay (higher latency)">RELAY via cloud</div><slot></slot>`;
     this.canvas = root.querySelector('canvas')!;
     this.statusEl = root.querySelector('.status')!;
     this.relayBadge = root.querySelector('.relay-badge')!;
@@ -102,6 +106,14 @@ export class SeydVideoElement extends HTMLElement {
       return;
     }
     if (this.session) return;
+    // A session's worker keeps its canvas for good, so the next one needs its own.
+    if (this.canvasUsed) {
+      const fresh = this.canvas.cloneNode() as HTMLCanvasElement;
+      fresh.classList.remove('degraded');
+      this.canvas.replaceWith(fresh);
+      this.canvas = fresh;
+    }
+    this.canvasUsed = true;
     const lossRate = parseFloat(this.getAttribute('loss') ?? '0') || 0;
     const opts: SeydSessionOptions = {
       signalUrl, token: this.getAttribute('token') ?? undefined, canvas: this.canvas,
@@ -136,7 +148,7 @@ export class SeydVideoElement extends HTMLElement {
       case 'connecting': return detail === 'relay' ? 'No direct connection — relaying via Seyd cloud…' : detail === 'WebRTC' ? 'Connecting directly over WebRTC…' : `Connecting directly… (${detail ?? ''})`;
       case 'connected': return relayed ? 'Connected via cloud relay (no direct path)' : this.session?.pathLabel === 'webrtc' ? 'Connected (WebRTC)' : 'Connected';
       case 'p2p-failed': return detail?.includes('relay') ? 'No direct connection, and the relay failed' : 'No direct connection';
-      case 'closed': return 'Closed';
+      case 'closed': return detail === 'ended-by-robot' ? 'The robot ended this session' : 'Closed';
       default: return 'Idle';
     }
   }

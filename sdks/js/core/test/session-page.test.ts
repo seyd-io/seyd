@@ -102,3 +102,18 @@ it('the first pageshow of a normal load, and a closed session, do nothing', () =
   expect(worker.posted).toHaveLength(n);
   expect(FakeSocket.all).toHaveLength(1);
 });
+
+it('a session the robot ended is over, says why, and does not come back by itself', () => {
+  const { worker, session, ws } = driving();
+  const ended = vi.fn(), states = vi.fn();
+  session.on('ended', ended); session.on('state', states);
+  worker.engine({ t: 'ended', reason: 'time-limit' });
+  expect(ended).toHaveBeenCalledExactlyOnceWith({ reason: 'time-limit' });
+  expect(states).toHaveBeenLastCalledWith({ state: 'closed', detail: 'ended-by-robot' });
+  expect(ws.sent.at(-1)).toEqual({ type: 'abort', session_id: 's1' });
+  expect(worker.posted.at(-1)).toEqual({ t: 'close' });
+  worker.engine({ t: 'state', state: 'closed' });
+  vi.advanceTimersByTime(60_000);
+  expect(session.state).toBe('closed');
+  expect(FakeSocket.all).toHaveLength(1);
+});

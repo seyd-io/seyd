@@ -4,7 +4,8 @@
 // Tello demo, DEMO-TELLO.md). Four stick axes as velocities in -100..100:
 // arrows move (pitch/roll), R/F climb and descend, Q/E turn, Shift is fast;
 // T takes off, L lands. A drag on the picture is a virtual joystick for
-// pitch/roll (12% deadzone), for touch. W/A/S/D are deliberately unused: S
+// pitch/roll (12% deadzone), and touch screens get buttons for all four axes
+// (touch-pad.ts). W/A/S/D are deliberately unused: S
 // toggles the HUD and Space takes a snapshot everywhere on the page.
 //
 // Velocity, not position, repeated every 100 ms while anything is held, so
@@ -73,6 +74,12 @@ export class FlightController {
   }
 
   dispose(): void { this.setEnabled(false); this.cleanups.forEach((c) => c()); this.cleanups = []; }
+
+  /** An on-screen button in place of a key. */
+  hold(code: string, on: boolean): void {
+    if (on && this.enabled) this.held.add(code); else this.held.delete(code);
+    this.refresh();
+  }
 
   takeoff(): void { if (this.enabled) this.session.send('flight', { takeoff: true, ts: Date.now() }); }
 

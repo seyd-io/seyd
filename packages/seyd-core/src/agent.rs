@@ -338,6 +338,18 @@ impl Agent {
         self.signal.set_status(status).await;
     }
 
+    /// End one pilot's session, named by the `signal_id` of its
+    /// [`AgentEvent::SessionStarted`]: a time limit, or a turn that is over
+    /// (ADR 0015). Its commands are ignored from now on, the pilot is told
+    /// `reason`, a short word such as `time-limit`, and `SessionEnded` follows
+    /// with the same reason within a second. The pilot SDK does not reconnect by
+    /// itself after this, but whoever may drive this robot may start a new
+    /// session: to keep someone out, take away their grant. `false` if there is
+    /// no such session or it is already ending. Works from any thread.
+    pub fn end_session(&self, signal_id: &str, reason: &str) -> bool {
+        self.engine.end_session(signal_id, reason)
+    }
+
     pub fn signal_connected(&self) -> bool {
         self.signal.is_connected()
     }

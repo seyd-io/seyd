@@ -14,7 +14,7 @@
     /* Page layout only; tokens, type and components come from @seyd/theme (docs/design.md).
        The chrome follows the theme; everything drawn over the picture uses the scrim tokens. */
     html, body { height: 100%; }
-    #app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+    #app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; height: 100dvh; }
     header, footer { display: flex; gap: 14px; align-items: center; padding: 8px 14px; background: var(--seyd-surface); }
     header { border-bottom: 1px solid var(--seyd-line); }
     footer { border-top: 1px solid var(--seyd-line); font-family: var(--seyd-font-mono); font-size: 11.5px; color: var(--seyd-muted); flex-wrap: wrap; }
@@ -30,7 +30,31 @@
     .lan-hint { left: 10px; bottom: 10px; max-width: 520px; color: var(--seyd-amber); }
     footer #sensor { color: var(--seyd-accent); }
     footer .theme-switch { margin-left: auto; }
-    @media (max-width: 640px) { .notice { display: none; } }
+    .ended { position: absolute; inset: 0; margin: auto; width: min(360px, calc(100% - 24px)); height: fit-content; padding: 20px; text-align: center;
+      border-radius: var(--seyd-radius-sm); background: var(--seyd-surface); color: var(--seyd-ink); font-size: 15px; line-height: 1.5; }
+    .ended[hidden] { display: none; }
+    .ended p { margin: 0 0 14px; }
+    /* Buttons for fingers (src/touch-pad.ts): only where there is a touch screen. */
+    #touch { display: none; }
+    @media (any-pointer: coarse) {
+      #touch:not([hidden]) { position: absolute; inset: auto 0 0 0; display: flex; justify-content: space-between; padding: 8px; pointer-events: none; }
+      main:has(#touch:not([hidden])) .notice, #hint { display: none; }
+      seyd-video::part(status) { bottom: auto; top: 8px; }
+    }
+    /* An upright phone has room for the picture above the buttons. */
+    @media (any-pointer: coarse) and (orientation: portrait) {
+      main:has(#touch:not([hidden])) seyd-video { height: calc(100% - 3 * var(--k) - 24px); }
+    }
+    main { --k: clamp(44px, 13.5vmin, 64px); }
+    .cross { display: grid; grid-template: repeat(3, var(--k)) / repeat(3, var(--k)); gap: 4px; }
+    .key { pointer-events: auto; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; padding: 0; min-width: 0;
+      border: 1px solid var(--seyd-on-scrim-2); border-radius: 12px; background: var(--seyd-scrim); color: var(--seyd-on-scrim); font-size: 15px; }
+    .key.held { background: var(--seyd-accent); }
+    .key.up { grid-area: 1 / 2; } .key.left { grid-area: 2 / 1; } .key.mid { grid-area: 2 / 2; } .key.right { grid-area: 2 / 3; } .key.down { grid-area: 3 / 2; }
+    @media (max-width: 640px) {
+      .notice { display: none; }
+      header { flex-wrap: wrap; gap: 8px; }
+    }
   </style>
 </head>
 <body>
@@ -51,6 +75,8 @@
       <seyd-connect-error id="err"></seyd-connect-error>
       <div class="overlay notice" id="notice">You are controlling a physical camera. Response latency reflects your connection.</div>
       <div class="overlay lan-hint" id="lan-hint" hidden></div>
+      <div id="touch" hidden></div>
+      <div class="ended" id="ended" role="alertdialog" aria-labelledby="ended-why" hidden><p id="ended-why"></p><button id="again" type="button">Connect again</button></div>
     </main>
     <footer><span id="hint">SPACE — snapshot · S — stats</span><span id="sensor"></span><span id="pad"></span><span id="theme-switch"></span></footer>
   </div>

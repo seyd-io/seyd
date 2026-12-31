@@ -39,7 +39,8 @@ the plan; follow it.
   gets in: only sessions its cloud announced, with a token it verified itself), 0013 (messages of any size, and messages that
   must arrive: datagrams for small `latest` ones, budgeted QUIC streams for the
   rest), 0014 (WebRTC as a
-  second transport; the measured comparison is in it). Add one for every
+  second transport; the measured comparison is in it), 0015 (a robot can end a
+  session and say why; the pilot does not reconnect by itself). Add one for every
   decision of that weight; never change a wire format or public API without one.
 - **SPEC.md** — product specification: vision, use cases, architecture,
   the no-transcoding principle, latency reality, technology choices. Written

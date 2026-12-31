@@ -19,14 +19,13 @@ before people without an account can fly it. For a local cloud set
 ## Flying
 
 It takes off by itself when a driver joins. Arrows or drag move it, `Q`/`E`
-turn, `R`/`F` climb and descend, Shift is fast, `L` lands, `T` takes off. Moving
-sideways also turns it a little, so that dragging on a phone is enough to get
-around. The orange ring is the next of ten. The first visitor flies and the
+turn, `R`/`F` climb and descend, Shift is fast, `L` lands, `T` takes off. A touch
+screen has buttons for all of it but Shift. Moving sideways also turns it a
+little, so that dragging alone is enough to get around. The orange ring is the next of ten. The first visitor flies and the
 others watch.
 
-The page says "You are flying a physical drone", because it says so to every
-robot with a `flight` channel. The picture and the telemetry say that this one is
-simulated.
+The telemetry says `simulated: true`, which is how the page knows to say that
+this drone is not a real one. The picture says so too.
 
 ## Rules it keeps
 
@@ -36,6 +35,10 @@ simulated.
 - **Silence**: a stick lasts 0.4 s, after which the drone stops. After 5 s without
   a word, or when the driver leaves, it lands, or waits just above trees, roofs
   and water.
+- **Time**: a visit lasts ten minutes (`--max-minutes`), for the driver and for
+  those who watch, and the driver sees the last minute counted down. Then the
+  robot ends the session (`Agent::end_session`, ADR 0015). Whoever connects again
+  may fly again, if nobody else is.
 - **Video** (`src/video.rs`): keyframes when Seyd asks for one, the bitrate Seyd
   asks for up to 3.5 Mbps, no B-frames.
 - **Idle**: it draws and encodes only while someone watches.

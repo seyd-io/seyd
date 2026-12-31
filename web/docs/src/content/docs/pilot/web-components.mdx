@@ -36,7 +36,7 @@ Every attribute the element observes, from `sdks/js/web/src/seyd-video.ts`:
 
 Changing `qos` applies live. Changing any other attribute closes the session and starts a new one, and changes that arrive in the same task are coalesced into one start, so a framework that sets `robot-id`, `signal-url` and `token` one after the other starts exactly one session. The element also waits while Chrome is prerendering the page, so a prediction from the address bar cannot take a driver slot nobody asked for.
 
-Properties: `.session` is the live `SeydSession`, or `null`; `.canvas` is the canvas the video is drawn into, whose `width` and `height` follow the decoded picture. Anything you slot inside the element is positioned absolutely over the picture, which is where your own controls go.
+Properties: `.session` is the live `SeydSession`, or `null`; `.canvas` is the canvas the video is drawn into, whose `width` and `height` follow the decoded picture; every new session gets a new canvas, so read it when `seyd-session` fires. When the robot ends the session (`ended` on `.session`), the element stays closed until you give it a fresh `token`. `::part(status)` styles or moves the status line. Anything you slot inside the element is positioned absolutely over the picture, which is where your own controls go.
 
 ### The `seyd-session` event
 

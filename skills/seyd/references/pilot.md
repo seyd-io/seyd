@@ -111,6 +111,7 @@ Events (`session.on(type, handler)` returns an unsubscribe):
 | `frame` | `{ channel, frame }` | Only with `emitFrames`; already paced; close the frame |
 | `sensor` | `{ channel, seq, data, raw, sendTs }` | `data` is parsed JSON for codec `json` (`null` if unparsable); `raw` always |
 | `message-gap` | `{ channel, missed, reason }` | Messages lost for good. `skipped`: sensor messages, this pilot was too slow. `not-sent`: your commands, the link died first; tell the operator, never resend by yourself. `too-old`: the robot dropped your command because it came too late; same rule |
+| `ended` | `{ reason }` | The robot's program ended the session (`time-limit` or its own word). It is `closed` and will not reconnect; tell the operator, and create a new session with a fresh token only when they ask |
 | `link` | `{ state, rttMs, offsetUs, lossPct, degradedPicture }` | `good` / `degraded` (loss ≥ 1 %) / `poor` (≥ 5 %, or a lost keyframe) / `lost` |
 | `stats` | `PilotStats` | Every 500 ms; `transport` is `'p2p'` or `'relay'` |
 | `error` | `{ message, fatal }` | Decoder errors are non-fatal; control stream, denial, token refusal are fatal |
