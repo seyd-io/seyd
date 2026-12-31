@@ -21,6 +21,7 @@ lifecycle, rules and events are identical; only the spelling differs.
 | Channel by name | `channel(name)` / `channels` | `seyd_channel_id(agent, name, &id)` | `channels()` |
 | Profile | `set_qos_profile(name)` | `seyd_set_qos_profile` | `set_qos_profile` |
 | Status / counters | `set_status(mapping)`, `session_count`, `counters` | `seyd_set_status_json`, `seyd_session_count`, `seyd_counters` | `set_status`, `session_count`, `counters` |
+| End one session (time limit, a turn that is over) | not exposed | not exposed | `end_session(signal_id, reason)`: its commands are ignored at once and the pilot does not reconnect by itself. Not a ban: revoke the grant for that |
 | Stop | `stop()` / `close()` / `with Agent(...) as agent:` | `seyd_agent_stop`, `seyd_agent_destroy` | `stop()` |
 | Logging | — | `seyd_init_logging("info")` once, before create | `tracing_subscriber::fmt().init()` |
 | Errors | `SeydError`, `MessageTooLarge` | `seyd_status` (`SEYD_OK` = 0); `seyd_last_error()` thread-local | `Result` |

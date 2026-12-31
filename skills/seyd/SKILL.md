@@ -228,6 +228,7 @@ alone:
 | A complete C robot (sensor + command) | `sdks/c/examples/sensor-robot.c` |
 | The C header, generated and checked in | `sdks/c/include/seyd.h` |
 | A complete Rust host | `packages/seyd-core/examples/minimal_host.rs` |
+| A Rust host with its own renderer and encoder (keyframes and bitrate on request, idle when nobody watches, strict commands, stop on silence) | `examples/sim-drone/` |
 | The smallest pilot page | `sdks/js/web/examples/minimal.html` |
 | A pilot with no UI on `SeydSession` | `sdks/js/core/examples/headless-session.ts` |
 | The public demo pilot page (controls, token fetch, role handling) | `web/demo/src/main.ts`, `web/demo/src/ptz.ts` |

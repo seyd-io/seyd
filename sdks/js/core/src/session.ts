@@ -307,6 +307,11 @@ export class SeydSession {
       case 'stats': this.lastStats = ev.stats; this.emit('stats', ev.stats); break;
       case 'link': this.emit('link', ev.link); break;
       case 'error': this.emit('error', { message: ev.message, fatal: ev.fatal }); break;
+      case 'ended':
+        if (this.closed) break;
+        this.end('ended-by-robot');
+        this.emit('ended', { reason: ev.reason });
+        break;
       case 'control': break;
     }
   }
@@ -350,7 +355,9 @@ export class SeydSession {
   setQos(profile: string): void { this.host.post({ t: 'set-qos', profile }); }
   requestKeyframe(): void { this.host.post({ t: 'request-keyframe' }); }
 
-  close(): void {
+  close(): void { this.end(); }
+
+  private end(detail?: string): void {
     if (this.closed) return;
     this.closed = true;
     if (typeof window !== 'undefined') {
@@ -368,7 +375,7 @@ export class SeydSession {
     this.terminateTimer = setTimeout(kill, 300);
     this.onClosedAck = kill;
     this.signal.close();
-    this.setState('closed');
+    this.setState('closed', detail);
   }
   private terminateTimer: ReturnType<typeof setTimeout> | null = null;
   private onClosedAck: (() => void) | null = null;

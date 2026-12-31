@@ -152,6 +152,9 @@ struct SessionState {
     clock: PilotClock,
     /// The newest command seen on each channel, by datagram or stream.
     last: LastSeen,
+    /// Why the host is ending this session, once it is (`end_session`).
+    ending: std::sync::OnceLock<String>,
+    ending_notify: tokio::sync::Notify,
 }
 
 /// The last message of a `retain` channel, for pilots who join later.
@@ -751,6 +754,19 @@ impl Engine {
         }
     }
 
+    /// End one session because the robot's program says so (ADR 0015): the
+    /// pilot is told `reason`, and its commands stop counting at once. `false`
+    /// if there is no such session, or it is already ending.
+    pub fn end_session(&self, signal_id: &str, reason: &str) -> bool {
+        let sessions = self.inner.sessions.lock().unwrap();
+        let Some(s) = sessions.values().find(|s| s.signal_id == signal_id) else {
+            return false;
+        };
+        let first = s.ending.set(reason.to_string()).is_ok();
+        s.ending_notify.notify_one();
+        first
+    }
+
     /// Change the QoS ceiling live (also reachable by pilots via `set-qos`).
     pub fn set_profile(&self, profile: &'static Profile, reason: &str) {
         *self.inner.profile.write().unwrap() = profile;
@@ -1042,6 +1058,9 @@ impl Engine {
         // Held until the host has the command, so two readers of one channel
         // cannot hand theirs over in the wrong order.
         let mut last = st.last.lock().await;
+        if st.ending.get().is_some() {
+            return false;
+        }
         if numbered {
             let seen = last.get(&ch.id).copied();
             let missed = match ch.delivery {
@@ -1355,6 +1374,8 @@ impl Engine {
             budget: Budget::new(self.inner.message_kbps.clone()),
             clock: PilotClock::default(),
             last: LastSeen::default(),
+            ending: std::sync::OnceLock::new(),
+            ending_notify: tokio::sync::Notify::new(),
         });
         if let Err(reason) = self.admit(tid, state.clone()) {
             return refuse(&transport, &mut writer, &remote, reason).await;
@@ -1499,8 +1520,17 @@ impl Engine {
 
         // Control reader (this task).
         let mut reason = "pilot-closed".to_string();
+        let mut hang_up: Option<tokio::time::Instant> = None;
         loop {
             tokio::select! {
+                _ = state.ending_notify.notified(), if hang_up.is_none() => {
+                    let why = state.ending.get().map_or("", |r| r);
+                    let _ = state.lines.send(encode_line(&ToPilot::Ended { reason: why }));
+                    // Closing discards what is still queued, and the pilot needs
+                    // the reason. It says goodbye when it has it.
+                    hang_up = Some(tokio::time::Instant::now() + HANG_UP);
+                }
+                _ = async { tokio::time::sleep_until(hang_up.unwrap()).await }, if hang_up.is_some() => break,
                 line = seyd_transport::control::read_line(&mut reader) => {
                     let Some(line) = line else { break };
                     match serde_json::from_str::<FromPilot>(&line) {
@@ -1551,6 +1581,9 @@ impl Engine {
             }
         }
         self.inner.sessions.lock().unwrap().remove(&tid);
+        if let Some(why) = state.ending.get() {
+            reason = why.clone();
+        }
         transport.close(0, &reason);
         writer_task.abort();
         dg_task.abort();
@@ -1871,6 +1904,9 @@ impl Engine {
         Some(kind)
     }
 }
+
+/// How long a pilot has to hang up after it was told the session is over.
+const HANG_UP: Duration = Duration::from_secs(1);
 
 /// Tell a pilot why it is not getting in, then hang up.
 async fn refuse(
@@ -2616,6 +2652,47 @@ mod admission_tests {
             }
             e => panic!("{e:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn the_host_ends_a_session_and_the_pilot_learns_why() {
+        let (e, mut rx) = engine(None, 4);
+        let mut drv = stream_pilot(&e, 1, "drv", Role::Driver).await;
+        let mut obs = stream_pilot(&e, 2, "obs", Role::Observer).await;
+        piece(
+            &mut drv,
+            1,
+            0,
+            &[vec![1, 5], message(1, b"before")].concat(),
+        )
+        .await;
+        assert_eq!(command(event(&mut rx).await), (5, b"before".to_vec()));
+
+        assert!(e.end_session("drv", "time-limit"));
+        assert!(!e.end_session("drv", "again"), "the first reason stands");
+        assert!(!e.end_session("nobody", "time-limit"));
+        let told = async {
+            loop {
+                let line = frame(&mut drv, 2).await;
+                let v: Value = serde_json::from_slice(line.trim_ascii()).unwrap();
+                if v["type"] == "ended" {
+                    return v["reason"].as_str().unwrap().to_string();
+                }
+            }
+        };
+        assert_eq!(told.await, "time-limit");
+        // This pilot neither hangs up nor stops driving: it is not obeyed.
+        piece(&mut drv, 1, 0, &message(2, b"after")).await;
+        match event(&mut rx).await {
+            Event::SessionEnded { signal_id, reason } => {
+                assert_eq!((&*signal_id, &*reason), ("drv", "time-limit"))
+            }
+            e => panic!("{e:?}"),
+        }
+        assert_eq!(e.signal_session_ids(), ["obs"]);
+        // It may come back, as a driver.
+        let _again = stream_pilot(&e, 3, "drv2", Role::Driver).await;
+        drop(obs.close(None).await);
     }
 
     #[tokio::test]

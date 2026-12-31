@@ -40,6 +40,7 @@ export type EngineEvent =
   | { t: 'link'; link: LinkQuality }
   | { t: 'p2p-failed'; failure: P2pFailure }
   | { t: 'error'; message: string; fatal: boolean }
+  | { t: 'ended'; reason: string }
   | { t: 'control'; msg: ControlMessage };
 
 export interface EngineOptions {
@@ -306,6 +307,9 @@ export class Engine {
       }
       case 'denied':
         this.onDenied(String(m.reason));
+        break;
+      case 'ended':
+        this.sink({ t: 'ended', reason: String(m.reason ?? '') });
         break;
       case 'pong':
         this.clock.onPong(Number(m.t1), Number(m.t2));

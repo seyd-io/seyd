@@ -276,8 +276,11 @@ start on a new key: `ENROL_TOKEN=seyd_enr_… ./demo-tello.sh`.
 
 The same robot serves both, so only the pilot page's address changes (ADR 0014):
 
-- ours: `…/pilot/?robot=seyd-tello&transport=quic`
+- ours: `…/pilot/?robot=seyd-tello&transport=quic&relay=0`
 - WebRTC: `…/pilot/?robot=seyd-tello&transport=webrtc`
+
+`relay=0` matters: without it a failed direct connection goes to the relay, and
+you would compare the relay with WebRTC.
 
 Close one before opening the other: the first pilot has the controls. Press `S`
 and check that `path` says `webrtc` or a candidate such as `host` or `srflx`.

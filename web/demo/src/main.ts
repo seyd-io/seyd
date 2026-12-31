@@ -6,6 +6,7 @@ import type { SeydSession } from '@seyd/core';
 import type { SeydConnectErrorElement, SeydHudElement, SeydVideoElement } from '@seyd/web';
 import { PtzController } from './ptz.js';
 import { FlightController, formatTelemetry } from './flight.js';
+import { mountTouchPad } from './touch-pad.js';
 import { GamepadReader, describe } from './gamepad.js';
 
 const params = new URLSearchParams(location.search);
@@ -31,6 +32,8 @@ const lanHintEl = document.getElementById('lan-hint')!;
 const noticeEl = document.getElementById('notice')!;
 const takeoffBtn = document.getElementById('takeoff-btn') as HTMLButtonElement;
 const landBtn = document.getElementById('land-btn') as HTMLButtonElement;
+const touchEl = document.getElementById('touch')!;
+const endedEl = document.getElementById('ended')!;
 const padEl = document.getElementById('pad')!;
 document.getElementById('robot')!.textContent = ROBOT_ID;
 qosSelect.value = qos;
@@ -56,8 +59,10 @@ video.addEventListener('seyd-session', (e) => {
     ptz?.setEnabled(hasPtz && role === 'driver');
     flight?.setEnabled(hasFlight && role === 'driver');
     takeoffBtn.hidden = landBtn.hidden = !(hasFlight && role === 'driver');
+    const kind = role !== 'driver' ? null : hasFlight ? 'flight' : hasPtz ? 'ptz' : null;
+    mountTouchPad(touchEl, kind, kind === 'flight' ? flight : ptz);
     noticeEl.textContent = hasFlight
-      ? 'You are flying a physical drone. L or the land button lands it; it lands itself when you leave.'
+      ? flightNotice('a drone')
       : 'You are controlling a physical camera. Response latency reflects your connection.';
     roleEl.textContent = role === 'driver' ? 'driver' : 'observer — someone else is driving; controls disabled';
     // Driver in the accent (you hold the direct path); observer in amber (someone else does).
@@ -76,13 +81,39 @@ video.addEventListener('seyd-session', (e) => {
   });
   session.on('stats', (s) => { const w = window as unknown as { __seydTrace?: string[] }; if (w.__seydTrace && s.trace) w.__seydTrace.push(...s.trace); });
   session.on('sensor', ({ channel, data }) => {
+    // Whether the drone is real is the robot's to say, in its telemetry.
     const flightLine = formatTelemetry(data);
-    sensorEl.textContent = flightLine ? `${channel.name}: ${flightLine}` : `${channel.name}: ${typeof data === 'string' ? data : JSON.stringify(data)}`;
+    const simulated = simulatedText(data);
+    if (session.hasCommandChannel('flight')) {
+      if (simulated) noticeEl.textContent = flightNotice('a simulated drone');
+      else if (flightLine) noticeEl.textContent = flightNotice('a physical drone');
+    }
+    sensorEl.textContent = `${channel.name}: ${simulated ?? flightLine ?? (typeof data === 'string' ? data : JSON.stringify(data))}`;
   });
   session.on('state', ({ state }) => {
-    if (state !== 'connected') { ptz?.setEnabled(false); flight?.setEnabled(false); roleEl.hidden = true; lanHintEl.hidden = true; takeoffBtn.hidden = landBtn.hidden = true; }
+    if (state !== 'connected') { ptz?.setEnabled(false); flight?.setEnabled(false); roleEl.hidden = true; lanHintEl.hidden = true; takeoffBtn.hidden = landBtn.hidden = true; mountTouchPad(touchEl, null, null); }
+  });
+  session.on('ended', ({ reason }) => {
+    document.getElementById('ended-why')!.textContent = reason === 'time-limit'
+      ? 'Your time is up. Visits to this robot have a time limit, so that others get a turn.'
+      : `The robot ended this session${reason ? ` (${reason})` : ''}.`;
+    endedEl.hidden = false;
+    document.getElementById('again')!.focus();
   });
 });
+
+// A new page, because the session token was for the visit that is over.
+document.getElementById('again')!.addEventListener('click', () => location.reload());
+
+function flightNotice(what: string): string {
+  return `You are flying ${what}. L or the land button lands it; it lands itself when you leave.`;
+}
+
+/** `{ simulated: true, text }`: telemetry of a robot that says it is not real (examples/sim-drone). */
+function simulatedText(data: unknown): string | null {
+  const t = data as { simulated?: unknown; text?: unknown } | null;
+  return t && typeof t === 'object' && t.simulated === true ? String(t.text ?? 'simulated') : null;
+}
 
 // The HUD toggles with `S`, which a phone or a touch panel does not have, so
 // the same toggle is a button. The pressed state mirrors the HUD's own

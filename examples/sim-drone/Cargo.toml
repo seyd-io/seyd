@@ -1,0 +1,37 @@
+# Copyright 2026 Anton Gravestam
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "sim-drone"
+description = "A simulated drone over a simulated coast, as a Seyd robot: a public demo that needs no hardware"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+seyd-core = { path = "../../packages/seyd-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive", "env"] }
+glam = "0.30"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+openh264 = "0.9"
+openh264-sys2 = "0.9"
+
+# The graphics interface of each system: Metal, Direct3D 12 or Vulkan.
+[dependencies.wgpu]
+version = "31"
+default-features = false
+features = ["std", "wgsl", "metal", "vulkan", "dx12"]
+
+[profile.release]
+lto = "thin"
+
+# On its own: the graphics library and the encoder stay out of Seyd's build.
+[workspace]

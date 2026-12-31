@@ -72,6 +72,10 @@ pub enum ToPilot<'a> {
         missed: u32,
         reason: &'a str,
     },
+    /// The robot ends the session, and hangs up shortly after (ADR 0015).
+    Ended {
+        reason: &'a str,
+    },
 }
 
 pub fn encode_line<T: Serialize>(msg: &T) -> String {
