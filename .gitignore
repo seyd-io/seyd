@@ -44,3 +44,6 @@ examples/demo-robot/.robot.key
 
 # C SDK example binaries
 sdks/c/build/
+
+# The simulated drone: the running copy, its pid and its log.
+examples/sim-drone/.run/
