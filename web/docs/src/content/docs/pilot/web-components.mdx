@@ -11,7 +11,7 @@ import demoMain from '@repo/web/demo/src/main.ts?raw';
 
 ## Browser support
 
-Chrome and Edge, on desktop and on Android, are what we test. Safari, Firefox and every browser on an iPhone or iPad are untested since our last iPhone test, in September 2026, which did not connect over QUIC. The pilot can now reach them over WebRTC ([ADR 0014](/docs/reference/adr/0014-webrtc-as-a-second-transport/)), but nobody has tried it there: do not plan on it yet.
+Chrome and Edge, on desktop and on Android, are what we test. On an iPhone, Chrome has connected over WebRTC ([ADR 0014](/docs/reference/adr/0014-webrtc-as-a-second-transport/)), on Wi-Fi and on a mobile network, with video and controls. QUIC does not connect there, which costs 10 s unless the robot sets [`prefer_webrtc`](/docs/networking/reachability/#webrtc-when-quic-does-not-connect). Safari itself and Firefox are untested; try yours before you plan on it.
 
 ## `<seyd-video>`
 
@@ -24,19 +24,19 @@ Every attribute the element observes, from `sdks/js/web/src/seyd-video.ts`:
 | `robot-id` | The robot to connect to. Required; nothing starts until both this and `signal-url` are set. |
 | `signal-url` | The signal server's WebSocket, for example `wss://signal.seyd.io/ws`. Required. |
 | `qos` | The QoS profile to ask for: `latency`, `balanced` or `quality` ([reference](/docs/reference/qos-profiles/)). Changing it on a live session calls `setQos()`; it is the only attribute that applies without a restart. |
-| `token` | A session token minted by `POST /api/v1/session-tokens` (see [session tokens](/docs/pilot/session-api/#session-tokens)). Leave it out only for a robot with a public grant. |
+| `token` | A session token minted by `POST /api/v1/session-tokens` (see [session tokens](/docs/pilot/session-api/#session-tokens)). Leave it out only for a robot with a public grant. For a page that must be able to reconnect, set the `getToken` property instead. |
 | `loss` | Inject chunk loss at the pilot, as a fraction such as `0.05`. For exercising the recovery path; values above 1 are clamped to 1. |
 | `burst` | Length of each injected loss burst, in chunks. Default 1; only read together with `loss`. |
 | `host` | Where the media engine runs: `auto` (a Web Worker with an OffscreenCanvas where the browser supports it, the default), `worker` or `inline`. |
 | `trace` | Present or absent. When present, every stats snapshot carries a per-frame pipeline trace in its `trace` field; `tools/latency-ab.py` reads it. |
 | `paths` | Comma-separated candidate labels to race, such as `srflx` or `host,portmap`; every other candidate is left out. A label that matches nothing (`none`) makes the race fail at once, which is how the relay is exercised on demand. |
 | `presentation-delay` | Milliseconds to hold each decoded frame behind the capture timeline ([ADR 0005](/docs/reference/adr/0005-presentation-pacing/)). Overrides the profile's value; `0` restores decode on arrival. On WebRTC it is how long the browser is asked to hold a frame, and unset means 0. |
-| `transport` | `quic` or `webrtc` uses only that direct transport. `auto`, or no attribute, tries QUIC and then [WebRTC](/docs/networking/reachability/#webrtc-when-quic-does-not-connect). |
+| `transport` | `quic` or `webrtc` uses only that direct transport. `auto`, or no attribute, tries QUIC and then [WebRTC](/docs/networking/reachability/#webrtc-when-quic-does-not-connect), or WebRTC first if the robot asks for that. |
 | `relay` | `0`, `false` or `off` refuses the cloud relay, so a failed race ends in a diagnosis instead. Any other value, or no attribute, allows it. |
 
 Changing `qos` applies live. Changing any other attribute closes the session and starts a new one, and changes that arrive in the same task are coalesced into one start, so a framework that sets `robot-id`, `signal-url` and `token` one after the other starts exactly one session. The element also waits while Chrome is prerendering the page, so a prediction from the address bar cannot take a driver slot nobody asked for.
 
-Properties: `.session` is the live `SeydSession`, or `null`; `.canvas` is the canvas the video is drawn into, whose `width` and `height` follow the decoded picture; every new session gets a new canvas, so read it when `seyd-session` fires. When the robot ends the session (`ended` on `.session`), the element stays closed until you give it a fresh `token`. `::part(status)` styles or moves the status line. Anything you slot inside the element is positioned absolutely over the picture, which is where your own controls go.
+Properties: `.getToken` is a function that returns a fresh session token, asked before every connection; set it before `robot-id`, and the page can [come back](/docs/pilot/session-api/#when-the-connection-is-lost) after its phone slept or changed network. `.session` is the live `SeydSession`, or `null`; `.canvas` is the canvas the video is drawn into, whose `width` and `height` follow the decoded picture; every new session gets a new canvas, so read it when `seyd-session` fires. When the robot ends the session (`ended` on `.session`), the element stays closed until you give it a fresh `token`. `::part(status)` styles or moves the status line. Anything you slot inside the element is positioned absolutely over the picture, which is where your own controls go.
 
 ### The `seyd-session` event
 
@@ -86,7 +86,7 @@ The public demo at `/pilot/` is the same three elements plus a header, a footer 
 
 Things worth copying from it:
 
-- **Attributes are set last, with `robot-id` at the end**, because that is the attribute whose arrival starts the session. The token is fetched first: the page asks `POST /api/v1/session-tokens` for `drive`, then for `observe`, and connects without one only if both are refused.
+- **Attributes are set last, with `robot-id` at the end**, because that is the attribute whose arrival starts the session. The page sets `getToken` rather than `token`, and is asked for one before every connection: it calls `POST /api/v1/session-tokens` for `drive`, then for `observe`, and connects without one only if both are refused. A network error is thrown, so that the session asks again.
 - **`welcome` tells you the role.** A driver gets the PTZ controls; an observer sees "someone else is driving" and the controls stay off. `hasCommandChannel('ptz')` decides whether there is anything to drive at all.
 - **The state handler disables the controls on anything but `connected`**, so a dropped session cannot leave a command timer running.
 - **The stats button mirrors `hud.visible`**, because a phone has no `S` key.

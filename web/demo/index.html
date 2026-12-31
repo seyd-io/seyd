@@ -19,6 +19,7 @@
     <div class="wrap">
       <a class="wordmark" href="./"><i></i>Seyd</a>
       <nav aria-label="Main">
+        <a href="#live">Live robots</a>
         <a class="wide" href="#video">Why video</a>
         <a class="wide" href="#start">Ways in</a>
         <a class="wide" href="#depth">Control</a>
@@ -40,10 +41,18 @@
         <p class="lead">Seyd publishes the cameras, data and controls inside your machine over the public internet. It connects point to point and treats video as video, so an operator can see, decide and steer in one short loop. Start with one config file. Go as deep as your robot needs.</p>
         <div class="actions">
           <a class="button primary" href="./docs/start/quickstart/">Get started</a>
-          <a class="button" id="demo-link" href="./pilot/?robot=seyd-demo">Try the live demo</a>
+          <a class="button" href="#live">Drive a live robot</a>
         </div>
         <p class="hint">An illustration, not live video.</p>
       </div>
+    </section>
+
+    <section id="live" class="wrap live" aria-labelledby="live-h">
+      <div class="head">
+        <h2 id="live-h">Drive one now</h2>
+        <p>These robots are online. Open one in your browser, on a computer or a phone. The first to arrive drives, and the rest can watch.</p>
+      </div>
+      <ul id="robots"><li class="none">Looking for robots…</li></ul>
     </section>
 
     <section id="video" class="video">
@@ -298,7 +307,6 @@ Authorization: Bearer seyd_live_…
     <section class="wrap close">
       <div>
         <h2>Put your first robot online</h2>
-        <p id="demo-status" hidden></p>
       </div>
       <div><p>Seyd is in early access and still growing into parts of this page. The docs show what runs today.</p>
       <a class="button primary" href="./docs/start/quickstart/">Start with the quickstart</a></div>

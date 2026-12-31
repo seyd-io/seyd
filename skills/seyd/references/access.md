@@ -68,8 +68,9 @@ The pilot puts the token in `<seyd-video token>` or
 in the first message to the robot, which verifies the signature, the
 `aud` (the robot id) and the scope: an `observe` token never drives. The robot
 accepts a token for up to an hour past its expiry so a dropped link can
-reconnect. A refusal reaches the page as failure reason `token-rejected`; mint
-a new token rather than retrying with the old one. Against a development cloud
+reconnect. The cloud does not: a page that must be able to reconnect gives
+`getToken`, not `token`. A refusal reaches the page as failure reason
+`token-rejected`; mint a new token rather than retrying with the old one. Against a development cloud
 that accepts pilots without tokens, set `allow_anonymous_pilots = true` in
 `seydd.toml` or `SEYD_ALLOW_ANONYMOUS_PILOTS=1` in the robot's environment;
 never in production. A robot with no public grant offers a session only to

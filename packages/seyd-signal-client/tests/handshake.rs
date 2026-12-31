@@ -77,6 +77,7 @@ async fn authenticates_announces_and_receives_pilot_connecting() {
             max_sessions: 1,
             relay: true,
             webrtc: true,
+            prefer_webrtc: false,
         })
         .await;
 

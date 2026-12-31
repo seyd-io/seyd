@@ -100,7 +100,7 @@ keyframe on the incoming layer.
 `AgentConfig` (same defaults as `seydd.toml`: `robot_id`, `signal_url`,
 `credential_path`, `quic_port`, `ipv6`, `port_mapping`, `host_override`,
 `qos_profile`, `max_sessions`, `channels`, `agent_version`,
-`recovery_ladder`, `relay`, `webrtc`), `Agent::start(cfg)` returning the handle and an
+`recovery_ladder`, `relay`, `webrtc`, `prefer_webrtc`), `Agent::start(cfg)` returning the handle and an
 event receiver, `push_message` once a second, every event printed, `stop()`
 on Ctrl-C. `packages/seydd/src/main.rs` is the reference host: one input
 task per layer calling `push_video_layer`, a UDP listener per sensor channel

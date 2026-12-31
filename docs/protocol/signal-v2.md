@@ -14,11 +14,11 @@ that is a separate socket per party per session.
 | R→S | `auth` | `v: 2`, `role: "robot"`, `robot_id`, `public_key` (base64 Ed25519, 32 bytes), `sig` (base64 Ed25519 signature over the raw nonce bytes), `agent_version` |
 | S→R | `auth-ok` | `robot_id` |
 | S→R | `denied` | `reason` — then close |
-| R→S | `announce` | `candidates: [{url, label, priority, needs_probe, family: 4\|6}]`, `cert_fingerprints: [hex sha256]`, `alpns: ["h3"]`, `nat_report`, `channels: [{id, kind, name, codec, fps}]`, `p2p_hint: "likely"\|"lan-only"\|"none"`, `max_sessions`, `relay: bool` (will serve a relayed session; absent = false), `webrtc: bool` (answers `rtc-offer`; absent = false) — sent after `auth-ok` and again whenever anything in it changes |
+| R→S | `announce` | `candidates: [{url, label, priority, needs_probe, family: 4\|6}]`, `cert_fingerprints: [hex sha256]`, `alpns: ["h3"]`, `nat_report`, `channels: [{id, kind, name, codec, fps}]`, `p2p_hint: "likely"\|"lan-only"\|"none"`, `max_sessions`, `relay: bool` (will serve a relayed session; absent = false), `webrtc: bool` (answers `rtc-offer`; absent = false), `prefer_webrtc: bool` (asks pilots to try WebRTC before QUIC; absent = false) — sent after `auth-ok` and again whenever anything in it changes |
 | R→S | `heartbeat` | `sessions: [session_id]`, `status?` (free-form object shown in the console) — every 5 s |
 | S→R | `pilot-connecting` | `session_id`, `pilot_ip`, `role: "driver"\|"observer"`, `direction: "robot-listens"` |
 | S→R | `punch` | `session_id`, `pilot_ip` — pilot is retrying; reopen the NAT hole without touching existing sessions |
-| S→R | `session-revoked` | `session_id`, `reason` — also how a robot learns a pilot left: `pilot-disconnected`, `pilot-abort`, `revoked`, `relay-closed` |
+| S→R | `session-revoked` | `session_id`, `reason` — also how a robot learns a pilot left: `pilot-disconnected`, `pilot-abort`, `resumed` (the same pilot is back in a new session), `revoked`, `relay-closed` |
 | S→R | `relay-open` | `session_id`, `url`, `token`, `role`, `pilot_ip` — the pilot's race failed and it is waiting on the relay; dial `url`, attach with `token` (ADR 0010) |
 | S→R | `rtc-offer` | `session_id`, `sdp` — the pilot's WebRTC offer (ADR 0014, below) |
 | R→S | `rtc-answer` | `session_id`, and `sdp` or `error` |
@@ -36,8 +36,8 @@ Production enrolment tokens are PLAN.md §2.5 and not part of this milestone.
 |---|---|---|
 | P→S | `auth` | `v: 2`, `role: "pilot"`, `token?` |
 | S→P | `auth-ok` | `subject` |
-| P→S | `connect` | `robot_id`, `client: {kind, alpn: "h3"}` |
-| S→P | `offer` | `session_id`, `robot_id`, `role`, `candidates`, `cert_fingerprints`, `p2p_hint`, `direction`, `nat_report`, `channels`, `relay: {url, token} \| null` — present only when the robot announced `relay` and the server allows it; `webrtc: bool` — the robot answers `rtc-offer` |
+| P→S | `connect` | `robot_id`, `client: {kind, alpn: "h3"}`, `resume` (optional: the key from an earlier `offer`) |
+| S→P | `offer` | `session_id`, `robot_id`, `role`, `candidates`, `cert_fingerprints`, `p2p_hint`, `direction`, `nat_report`, `channels`, `relay: {url, token} \| null` — present only when the robot announced `relay` and the server allows it; `webrtc: bool` — the robot answers `rtc-offer`; `prefer_webrtc: bool` — it asks for WebRTC first; `resume` — a secret key with which this pilot, and nobody else, can replace this session |
 | S→P | `robot-offline` | `robot_id` |
 | S→P | `denied` | `reason` |
 | P→S | `retry` | `session_id` — asks the cloud to send `punch` to the robot |
@@ -68,6 +68,16 @@ repeated in `pilot-connecting` so the agent can ignore commands from observers.
 A `session_id` is a random 16-hex-char string; the pilot presents it in the
 control-stream `hello`.
 
+**Taking one's own place.** A phone that changes network comes back on a new
+socket while the cloud and the robot still hold its old session, and with it the
+driver slot, for up to 10 s. So a pilot that reconnects sends `resume`, the key
+from its last `offer`. The server first ends that session (`session-revoked
+{reason: "resumed"}` to the robot) and then assigns the role, so the pilot gets
+its wheel back at once and the robot never has two drivers. The key is 144 random
+bits, is sent only to the pilot it belongs to, and changes with every offer. It is
+not the `session_id`, which the public robot list shows. A key that matches no
+session of that robot is ignored.
+
 Clarifications (from the first implementation):
 * **Reachability annotation:** when a prober is configured
   (`SEYD_PROBER_URL`), the cloud dials each publicly-probeable announced
@@ -93,7 +103,8 @@ Clarifications (from the first implementation):
 
 After an `offer` with `webrtc: true` a pilot may send one SDP offer for the
 session: after its QUIC race failed, or instead of racing. The server passes it to
-the robot unread, and the answer back. Both descriptions are complete: there are
+the robot unread, and the answer back. With `prefer_webrtc: true` the robot asks
+for that before the race; a pilot told which transport to use does not follow it. Both descriptions are complete: there are
 no later messages with addresses.
 
 `error` is one of `unknown-session` (the robot was not told about it, or it has

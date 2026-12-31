@@ -63,6 +63,11 @@ pub struct Agent {
     /// port of its own; set false on a robot whose firewall names its ports.
     #[serde(default = "yes")]
     pub webrtc: bool,
+    /// Ask pilots to try WebRTC first and QUIC when that fails. For a robot
+    /// whose operators mostly use iPhones, where a QUIC attempt costs 10 s
+    /// before it gives up.
+    #[serde(default)]
+    pub prefer_webrtc: bool,
     /// Admit pilots that present no session token (ADR 0012). Only for a local
     /// development cloud, which accepts pilots without one: anyone it lets
     /// through may then watch or drive this robot.

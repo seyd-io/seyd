@@ -39,6 +39,10 @@ this drone is not a real one. The picture says so too.
   those who watch, and the driver sees the last minute counted down. Then the
   robot ends the session (`Agent::end_session`, ADR 0015). Whoever connects again
   may fly again, if nobody else is.
+- **Coming back**: a driver who returns within 30 s goes on from where the drone
+  is, so that a phone may change network. After that the next one starts at the pad.
+- **Phones**: it asks for WebRTC first (`prefer_webrtc`, ADR 0014), because on an
+  iPhone the QUIC attempt costs 10 s.
 - **Video** (`src/video.rs`): keyframes when Seyd asks for one, the bitrate Seyd
   asks for up to 3.5 Mbps, no B-frames.
 - **Idle**: it draws and encodes only while someone watches.

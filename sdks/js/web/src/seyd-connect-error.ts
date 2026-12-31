@@ -93,7 +93,8 @@ export class SeydConnectErrorElement extends HTMLElement {
     if (!s) return;
     this.unsub.push(s.on('p2p-failed', (f) => { this.show(f, false); }));
     this.unsub.push(s.on('relay', ({ failure }) => { this.show(failure, true); }));
-    this.unsub.push(s.on('state', ({ state }) => {
+    this.unsub.push(s.on('state', ({ state, detail }) => {
+      if (detail === 'reconnecting') { this.failure = null; return; }
       // Connected directly: nothing to fix. Connected through the relay: the
       // diagnosis stays (collapsed), because the relay is the symptom, not the cure.
       if (state === 'connected' && s.transport !== 'relay') this.failure = null;

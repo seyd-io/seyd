@@ -18,6 +18,9 @@ export interface SignalEvents {
 
 type Handler<T> = (ev: T) => void;
 
+/** Longer than a cloud that has to start first usually needs. */
+const CONNECT_MS = 8000;
+
 export class SignalClient {
   private ws: WebSocket | null = null;
   private handlers = new Map<string, Set<Handler<unknown>>>();
@@ -26,7 +29,14 @@ export class SignalClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   subject: string | null = null;
 
-  constructor(readonly url: string, private token?: string) {}
+  /** The token of the current connection, or of the last one. */
+  token: string | undefined;
+  private attempt = 0;
+
+  /** `token` as a function is asked before every connection, because tokens live for minutes. */
+  constructor(readonly url: string, private source?: string | (() => Promise<string | null | undefined>)) {
+    if (typeof source === 'string') this.token = source;
+  }
 
   on<K extends keyof SignalEvents>(type: K, h: Handler<SignalEvents[K]>): () => void {
     let set = this.handlers.get(type);
@@ -42,10 +52,38 @@ export class SignalClient {
   connect(): void {
     this.closedByUser = false;
     this.clearReconnect();
+    const attempt = ++this.attempt;
+    this.expect();
+    if (typeof this.source !== 'function') { this.open(); return; }
+    this.source().then(
+      (token) => { if (attempt === this.attempt) { this.token = token ?? undefined; this.open(); } },
+      // Nobody to ask, most likely because the network is not back yet.
+      (e) => { if (attempt === this.attempt) { this.clearReconnect(); this.emit('error', { message: `no session token: ${String((e as Error)?.message ?? e)}` }); this.again(); } },
+    );
+  }
+
+  /** Give up on a connection that does not come: a phone between networks can leave one hanging for a minute. */
+  private patience: ReturnType<typeof setTimeout> | null = null;
+  private expect(): void {
+    this.patience = setTimeout(() => {
+      this.attempt++;
+      const ws = this.ws;
+      this.ws = null;
+      try { ws?.close(); } catch { /* ignore */ }
+      this.emit('close', { code: 0, reason: 'no answer' });
+      this.again();
+    }, CONNECT_MS);
+  }
+
+  private again(): void {
+    this.reconnectTimer = setTimeout(() => this.connect(), this.backoffMs);
+    this.backoffMs = Math.min(this.backoffMs * 2, 15000);
+  }
+
+  private open(): void {
     const ws = new WebSocket(this.url);
     this.ws = ws;
     ws.onopen = () => {
-      this.backoffMs = 1000;
       this.send({ type: 'auth', v: 2, role: 'pilot', token: this.token });
       this.emit('open', undefined);
     };
@@ -54,7 +92,7 @@ export class SignalClient {
       let msg: { type?: string; [k: string]: unknown };
       try { msg = JSON.parse(ev.data); } catch { return; }
       switch (msg.type) {
-        case 'auth-ok': this.subject = String(msg.subject ?? ''); this.emit('auth-ok', { subject: this.subject }); break;
+        case 'auth-ok': this.clearReconnect(); this.backoffMs = 1000; this.subject = String(msg.subject ?? ''); this.emit('auth-ok', { subject: this.subject }); break;
         case 'offer': this.emit('offer', msg as unknown as Offer); break;
         case 'robot-offline': this.emit('robot-offline', { robot_id: String(msg.robot_id) }); break;
         case 'denied': this.emit('denied', { reason: String(msg.reason ?? 'denied') }); break;
@@ -67,11 +105,9 @@ export class SignalClient {
     ws.onclose = (ev) => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.clearReconnect();
       this.emit('close', { code: ev.code, reason: ev.reason });
-      if (!this.closedByUser) {
-        this.reconnectTimer = setTimeout(() => this.connect(), this.backoffMs);
-        this.backoffMs = Math.min(this.backoffMs * 2, 15000);
-      }
+      if (!this.closedByUser) this.again();
     };
   }
 
@@ -83,8 +119,9 @@ export class SignalClient {
     return true;
   }
 
-  connectRobot(robotId: string): boolean {
-    return this.send({ type: 'connect', robot_id: robotId, client: { kind: 'browser', alpn: 'h3' } });
+  /** `resume`: the key from the offer of a session this one takes the place of. */
+  connectRobot(robotId: string, resume?: string): boolean {
+    return this.send({ type: 'connect', robot_id: robotId, resume, client: { kind: 'browser', alpn: 'h3' } });
   }
   /** Ask the robot for this session over WebRTC. */
   rtcOffer(sessionId: string, sdp: string): boolean { return this.send({ type: 'rtc-offer', session_id: sessionId, sdp }); }
@@ -94,11 +131,13 @@ export class SignalClient {
     return this.send({ type: 'report', session_id: sessionId, outcome, ...extra });
   }
 
-  private clearReconnect(): void { if (this.reconnectTimer) clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+  private clearReconnect(): void { if (this.patience) clearTimeout(this.patience); this.patience = null; if (this.reconnectTimer) clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
 
   /** Close the socket and stop reconnecting. `connect()` opens a new one. */
   close(): void {
     this.closedByUser = true;
+    this.attempt++;
+    this.backoffMs = 1000;
     this.clearReconnect();
     const ws = this.ws;
     this.ws = null;

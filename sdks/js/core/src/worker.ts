@@ -12,7 +12,7 @@ self.onmessage = (e: MessageEvent<HostCommand>) => {
   const cmd = e.data;
   switch (cmd.t) {
     case 'init': engine = new Engine(sink, cmd.options); break;
-    case 'connect': void engine?.connect(cmd.offer); break;
+    case 'connect': void engine?.connect(cmd.offer, cmd.token); break;
     case 'rtc': engine?.rtc(cmd.port); break;
     case 'send': engine?.send(cmd.channelId, cmd.payload); break;
     case 'set-qos': engine?.setQos(cmd.profile); break;

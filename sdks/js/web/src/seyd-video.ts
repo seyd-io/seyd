@@ -19,6 +19,12 @@ import { SeydSession, SeydSessionOptions, SessionState } from '@seyd/core';
 export class SeydVideoElement extends HTMLElement {
   static observedAttributes = ['robot-id', 'signal-url', 'qos', 'token', 'loss', 'burst', 'host', 'trace', 'paths', 'presentation-delay', 'relay', 'transport'];
   session: SeydSession | null = null;
+  /**
+   * Returns a fresh session token (`SeydSessionOptions.getToken`). Set it before
+   * `robot-id`, in place of the `token` attribute, so that a page left alone for
+   * longer than a token lives can still reconnect.
+   */
+  getToken: (() => Promise<string | null | undefined>) | null = null;
   /** Where the picture is drawn. Each session gets a new one: read it on `seyd-session`. */
   canvas: HTMLCanvasElement;
   private statusEl: HTMLDivElement;
@@ -116,7 +122,7 @@ export class SeydVideoElement extends HTMLElement {
     this.canvasUsed = true;
     const lossRate = parseFloat(this.getAttribute('loss') ?? '0') || 0;
     const opts: SeydSessionOptions = {
-      signalUrl, token: this.getAttribute('token') ?? undefined, canvas: this.canvas,
+      signalUrl, token: this.getAttribute('token') ?? undefined, canvas: this.canvas, getToken: this.getToken ?? undefined,
       qos: this.getAttribute('qos'), host: (this.getAttribute('host') as 'auto' | 'worker' | 'inline') ?? 'auto',
       loss: lossRate > 0 ? { rate: Math.min(1, lossRate), burst: Math.max(1, parseInt(this.getAttribute('burst') ?? '1', 10) || 1) } : null,
       clientName: '@seyd/web', trace: this.hasAttribute('trace'), paths: this.getAttribute('paths')?.split(',').filter(Boolean) ?? null,
@@ -142,6 +148,7 @@ export class SeydVideoElement extends HTMLElement {
   private stop(): void { this.session?.close(); this.session = null; this.liveKey = null; this.relayBadge.hidden = true; }
 
   private statusText(state: SessionState, detail?: string, relayed = false): string {
+    if (detail === 'reconnecting') return 'Reconnecting…';
     switch (state) {
       case 'signaling': return 'Connecting to signaling…';
       case 'waiting-robot': return detail === 'retrying' ? 'Retrying direct connection…' : 'Waiting for robot…';

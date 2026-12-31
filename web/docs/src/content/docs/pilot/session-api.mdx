@@ -15,7 +15,8 @@ import headless from '@repo/sdks/js/core/examples/headless-session.ts?raw';
 | Option | Type | What it does |
 |---|---|---|
 | `signalUrl` | `string` | The signal server's WebSocket. Required. |
-| `token` | `string` | A session token ([below](#session-tokens)). Omit only for a robot with a public grant. |
+| `token` | `string` | A session token ([below](#session-tokens)). Omit only for a robot with a public grant. It lives for minutes, so a session that must be able to reconnect needs `getToken`. |
+| `getToken` | `() => Promise<string \| null>` | Returns a fresh token. Asked before every connection to signaling, the first and each reconnect, and takes the place of `token`. `null` connects without one; a rejected promise is tried again, so let a network error through. |
 | `canvas` | `HTMLCanvasElement` | Where the video channel is painted. With the worker host its control is transferred to the worker, so nothing else may draw on it. |
 | `emitFrames` | `boolean` | Also emit `frame` events carrying each `VideoFrame`. Set it when you render yourself. |
 | `host` | `'auto'`, `'worker'`, `'inline'` | Where the engine runs. `auto` (the default) picks the worker when the browser has `Worker`, `OffscreenCanvas` and `transferControlToOffscreen`. |
@@ -27,7 +28,7 @@ import headless from '@repo/sdks/js/core/examples/headless-session.ts?raw';
 | `clientName` | `string` | How your pilot names itself to the cloud. |
 | `presentationDelayMs` | `number` | Hold each decoded frame this far behind the capture timeline ([ADR 0005](/docs/reference/adr/0005-presentation-pacing/)). Unset takes the profile's value (50, 100 or 150 ms); `0` is decode on arrival. On WebRTC it is how long the browser is asked to hold a frame, and unset means 0. |
 | `retryMs` | `number` | How long after a failure to ask the cloud for a fresh offer. Default 15000. |
-| `transport` | `'auto'`, `'quic'`, `'webrtc'` | Which direct transport to use. `auto` (the default) tries QUIC and then [WebRTC](/docs/networking/reachability/#webrtc-when-quic-does-not-connect); the others use only that one. |
+| `transport` | `'auto'`, `'quic'`, `'webrtc'` | Which direct transport to use. `auto` (the default) tries QUIC and then [WebRTC](/docs/networking/reachability/#webrtc-when-quic-does-not-connect), or WebRTC first if the robot asks for that; the others use only that one. |
 | `iceServers` | `RTCIceServer[]` | STUN and TURN servers for WebRTC. Unset uses public STUN servers. |
 | `relay` | `boolean` | Fall back to the cloud relay when the race fails and the robot allows it ([ADR 0010](/docs/reference/adr/0010-cloud-relay-last-resort/)). Default `true`. |
 | `allowMultiple` | `boolean` | Allow more than one live session to the same robot from this document. Default: a new session closes the previous one. |
@@ -61,17 +62,28 @@ Leaving the page ends the session (`pagehide`), so the robot's driver slot is fr
 | `state` | `{ state, detail? }` | Every transition above. |
 | `welcome` | `{ sessionId, role, channels, qos, pathLabel, transport }` | The robot's control stream answered. This is the moment you know your role, the channels and the QoS profile in force. Fires for direct and relayed sessions alike, with `transport` saying which. |
 | `relay` | `{ failure: P2pFailure }` | The race failed and the session is attaching to the cloud relay. `failure` is the direct-path diagnosis; show it, because the relay is a symptom, not a fix. `p2p-failed` is not emitted for this attempt. |
-| `p2p-failed` | `P2pFailure` = `{ reason, natReport, candidates, detail? }` | No path and no relay: the race failed with no relay offered or with `relay: false`, the relay itself failed (`relay-unavailable`), the cloud said `robot-offline` or `denied`, or a live session dropped. `lastFailure` keeps it. |
+| `p2p-failed` | `P2pFailure` = `{ reason, natReport, candidates, detail? }` | No path and no relay: the race failed with no relay offered or with `relay: false`, the relay itself failed (`relay-unavailable`), the cloud said `robot-offline` or `denied`, or a live session dropped and could not be [brought back](#when-the-connection-is-lost). `lastFailure` keeps it. |
 | `frame` | `{ channel, frame: VideoFrame }` | Only with `emitFrames`. One per painted frame, at its paced presentation moment. You own the frame and must `close()` it. |
 | `sensor` | `{ channel, seq, data, raw, sendTs }` | Every message on a sensor channel. `data` is the parsed JSON for codec `json` (`null` if it does not parse); `raw` is always the bytes. |
 | `message-gap` | `{ channel, missed, reason }` | Messages are missing and will not come. `skipped`: sensor messages the robot discarded because this pilot was too slow. `not-sent`: commands of yours that had not left when the link died. `too-old`: a command of yours that came so late that the robot dropped it. See [Messages](/docs/robot/messages/). |
 | `ended` | `{ reason }` | The robot ended the session ([ADR 0015](/docs/reference/adr/0015-a-robot-can-end-a-session/)), for example at a time limit; `reason` is its own short word, such as `time-limit`. The session is `closed` and does not reconnect. Say so, and let the person start a new session, with a fresh token. |
 | `link` | `{ state, rttMs, offsetUs, lossPct, degradedPicture }` | After every stats snapshot. `state` is `good`, `degraded` (loss at or above 1 %, or the picture is degraded), `poor` (loss at or above 5 %, or a keyframe lost while degraded) or `lost` (no transport). `degradedPicture` is set by a loss and cleared by the next keyframe. |
 | `stats` | `PilotStats` | Every 500 ms while a transport is up. The fields are explained in [Latency and the HUD](/docs/pilot/latency/). |
-| `error` | `{ message, fatal }` | A decoder error (`fatal: false`), or the control stream failing to open, the agent denying the session, the decoder failing to configure, or signaling refusing the token (`fatal: true`). |
+| `error` | `{ message, fatal }` | A decoder error (`fatal: false`), or the control stream failing to open, the agent denying the session, the decoder failing to configure, or signaling refusing the token (`fatal: true`). During a live session a refusal by signaling is not fatal, because the session does not need it. |
 | `video-size` | `{ width, height }` | The canvas was resized to a new decoded picture size. Only with a `canvas`. |
 
 The `FailureReason` values are `no-candidates`, `all-candidates-timeout`, `cert-mismatch`, `token-rejected`, `pilot-udp-blocked`, `robot-offline`, `handshake-timeout` and `relay-unavailable`. [Reachability](/docs/networking/reachability/) explains where each comes from.
+
+## When the connection is lost
+
+A phone changes from Wi-Fi to 5G, or its owner answers a message and comes back. The page is not told that its connections are dead, so the session finds out and starts over by itself ([ADR 0016](/docs/reference/adr/0016-a-pilot-comes-back/)):
+
+- **Nothing heard from the robot for 2.5 s**: the session is taken as lost.
+- **The page wakes up** after more than 11 s asleep, or the browser reports that it is online again while the session is down.
+
+The state goes to `signaling` or `waiting-robot` with the detail `reconnecting`, then `connecting` and `connected`, with a new `welcome`. There is no `p2p-failed` unless this attempt fails too, or the session had lasted less than 5 s. A driver gets the controls back, because the new session takes the place of the old one. Give the session `getToken`; with a fixed `token`, a reconnect after five minutes is refused.
+
+The robot sees one driver leave and another join, and does what it always does when nobody drives. Commands are not carried over.
 
 ## Commands and control
 
@@ -107,6 +119,8 @@ Every pilot needs a session token; the signal server admits none without one, ex
 | `for` | With an API key only: the end user on whose behalf the key acts, recorded in the audit trail as who was driving. |
 
 Who may call it: an API key of the robot's org with the `session.create` scope (the OEM integration path), a signed-in console user with a matching grant, or nobody at all when the robot carries a public grant for that scope, which is how the demo works without an account. The response is `{ token, subject, scope, expires_in, issuer }`. The token is an ES256 JWT signed with Seyd's own key, whose `aud` is the robot id, so a token for one robot is useless at another. The public key is at `/.well-known/seyd-session-jwks.json`. It does not depend on the identity provider, so a fleet keeps working while the provider is down ([ADR 0007](/docs/reference/adr/0007-identity/)). Enrolment, grants and API keys are in [Enrolment and access](/docs/cloud/access/).
+
+A token is asked for each time the session connects, so give the session a `getToken` that fetches one, rather than a `token` that was fetched when the page opened.
 
 ## The example
 

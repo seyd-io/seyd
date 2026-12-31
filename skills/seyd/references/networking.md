@@ -60,6 +60,10 @@ has to say:
 `transport` (`auto`, `quic`, `webrtc`) on the session or element picks one.
 Leave it at `auto` unless comparing.
 
+**Operators on iPhones:** QUIC never connects there and takes 10 s to give up. Set
+`prefer_webrtc = true` in `seydd.toml` (`AgentConfig.prefer_webrtc` in Rust; not
+settable from C or Python) and pilots try WebRTC first, QUIC second.
+
 ## The relay decision
 
 Taken last and only when offered: after the direct attempts have failed, if the offer
