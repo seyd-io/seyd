@@ -568,8 +568,23 @@ begins with compiling Rust.
     *Done when* a robot behind a port-restricted router is driven directly from a
     browser and from an iPhone, and the flight has settled which comes first.
 
-Start with 32: everything a new user meets first depends on it. The flight in 43
-decides how much more work our own video handling should get.
+44. **WebRTC as the standard route** (owner, 2027-01-01; ADR 0014, last section).
+    Every robot tries WebRTC first, then QUIC, then the relay; QUIC becomes the expert
+    setting for a lower delay. Needs: several cameras over WebRTC (with 35), TURN shown
+    as relayed, and Safari and Firefox tested. Robots with one camera can change
+    first. *Done when* a robot with two cameras is driven from Safari, Firefox and
+    Chrome with no transport setting anywhere, and the guides present QUIC as the
+    expert's choice.
+
+45. **Two-way sound** (owner, 2027-01-01; ADR 0017, proposed). The operator hears
+    the robot's surroundings and speaks through it, over WebRTC, encoded on the robot
+    and never transcoded. For telepresence, tourism, accessibility and rescue, and
+    for hearing a machine work. *Done when* a driver on an iPhone and a person beside
+    the robot hold a conversation, and an observer cannot speak.
+
+Start with 32: everything a new user meets first depends on it. Then 44 before 45,
+since sound travels over WebRTC only. The flight in 43 decides whether the expert
+setting is worth more work.
 
 ## Verification
 
