@@ -160,8 +160,11 @@ async fn robot(signal_url: &str) -> (Agent, mpsc::Receiver<AgentEvent>, std::pat
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let key = std::env::temp_dir().join(format!("seyd-pilot-{}-{n}.key", std::process::id()));
-    let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let port = port.local_addr().unwrap().port();
+    // Let go of again before the robot takes it.
+    let port = std::net::UdpSocket::bind("127.0.0.1:0")
+        .and_then(|s| s.local_addr())
+        .unwrap()
+        .port();
     let (agent, events) = Agent::start(AgentConfig {
         robot_id: "r".into(),
         signal_url: signal_url.into(),
