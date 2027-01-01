@@ -25,6 +25,14 @@ that is a separate socket per party per session.
 | R→S | `session-accepted` | `session_id`, `path_label` |
 | R→S | `session-ended` | `session_id`, `reason` |
 
+**A silent connection is a dead one.** A computer that slept or changed network
+can hold a socket that looks open and never delivers anything. The server marks a
+robot offline after 20 s without a heartbeat. The robot does the same the other
+way: it gives up if it is not signed in within four heartbeats (20 s), and after
+that sends a WebSocket ping with every heartbeat and connects again if nothing,
+not even the pong, has arrived for four. A server needs nothing for this but to
+answer pings, which RFC 6455 requires.
+
 Robot identity: the cloud stores `public_key` per `robot_id`. In **dev mode**
 (`SEYD_DEV_OPEN_ENROLMENT=1`) an unknown `robot_id` is enrolled on first
 sight (trust on first use); a known `robot_id` with a different key is denied.

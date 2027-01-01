@@ -105,3 +105,81 @@ async fn authenticates_announces_and_receives_pilot_connecting() {
         .unwrap()
         .unwrap();
 }
+
+/// What the server does with a connection before it goes silent, holding the
+/// socket open: what is left of one after the computer slept.
+#[derive(Clone, Copy, PartialEq)]
+enum Silent {
+    BeforeChallenge,
+    AfterSignIn,
+}
+
+async fn next(events: &mut tokio::sync::mpsc::Receiver<Event>) -> Event {
+    tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .expect("the client waits for ever")
+        .unwrap()
+}
+
+/// The first connection goes silent, the second behaves. Returns once the
+/// client has given up on the first and signed in on the second.
+async fn leaves_a_silent_server(how: Silent) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    async fn greet(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) {
+        let _ = ws
+            .send(Message::Text(
+                r#"{"type":"challenge","nonce":"AAAA"}"#.into(),
+            ))
+            .await;
+        ws.next().await.unwrap().unwrap();
+        let _ = ws
+            .send(Message::Text(
+                r#"{"type":"auth-ok","robot_id":"test-robot"}"#.into(),
+            ))
+            .await;
+    }
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut silent = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        if how == Silent::AfterSignIn {
+            greet(&mut silent).await;
+        }
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        greet(&mut ws).await;
+        while ws.next().await.is_some() {} // reading answers the pings
+        drop(silent);
+    });
+    let (_handle, mut events) = seyd_signal_client::start(
+        Config {
+            signal_url: format!("ws://127.0.0.1:{port}/ws"),
+            robot_id: "test-robot".into(),
+            agent_version: "test".into(),
+            heartbeat: Duration::from_millis(100),
+        },
+        Identity::generate(),
+    );
+    if how == Silent::AfterSignIn {
+        assert_eq!(next(&mut events).await, Event::Connected);
+    }
+    assert_eq!(next(&mut events).await, Event::Disconnected);
+    assert_eq!(next(&mut events).await, Event::Connected);
+    // A server that answers is kept, however little it has to say.
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), events.recv())
+            .await
+            .is_err(),
+        "left a server that answers"
+    );
+}
+
+#[tokio::test]
+async fn gives_up_on_a_server_that_never_greets() {
+    leaves_a_silent_server(Silent::BeforeChallenge).await;
+}
+
+#[tokio::test]
+async fn gives_up_on_a_server_that_goes_silent() {
+    leaves_a_silent_server(Silent::AfterSignIn).await;
+}
