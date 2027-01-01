@@ -51,9 +51,10 @@ export interface SeydSessionOptions {
   presentationDelayMs?: number;
   retryMs?: number;
   /**
-   * Which direct transport to use (ADR 0014). `auto`, the default, tries QUIC
-   * and then WebRTC, which also gets through routers QUIC cannot. `quic` and
-   * `webrtc` use only that one, to compare them or to keep a network simple.
+   * Which direct transport to use (ADR 0014). `auto`, the default, tries
+   * WebRTC and then QUIC, or the other way round if the robot asks for it, as
+   * one with several cameras does. `quic` is the expert's choice for the lowest
+   * delay, in browsers that have WebTransport. `webrtc` uses only WebRTC.
    * WebRTC needs a robot that offers it: H.264 on its first video channel.
    */
   transport?: 'auto' | 'quic' | 'webrtc';
@@ -310,7 +311,7 @@ export class SeydSession {
   private clearRetry(): void { if (this.retryTimer) clearTimeout(this.retryTimer); this.retryTimer = null; }
 
   /** The connection lives here, on the page's thread; the engine gets a port to it. */
-  private async openWebRtc(sessionId: string): Promise<void> {
+  private async openWebRtc(sessionId: string, timeoutMs?: number): Promise<void> {
     let off: () => void = () => {};
     const answer = (sdp: string) => new Promise<string>((resolve, reject) => {
       const late = setTimeout(() => reject(new Error('the robot did not answer')), 8000);
@@ -324,7 +325,7 @@ export class SeydSession {
     let port: MessagePort | string;
     try {
       if (!rtcSupported()) throw new Error('this browser has no WebRTC');
-      port = await openRtc(answer, { iceServers: this.o.iceServers, bufferMs: this.o.presentationDelayMs });
+      port = await openRtc(answer, { iceServers: this.o.iceServers, bufferMs: this.o.presentationDelayMs, timeoutMs });
     } catch (e) { port = String((e as Error)?.message ?? e); }
     off();
     if (this.sessionId !== sessionId) { if (typeof port !== 'string') port.postMessage({ t: 'close' }); return; }
@@ -349,7 +350,7 @@ export class SeydSession {
         if (this.sessionId) this.signal.report(this.sessionId, ev.transport, { path_label: ev.pathLabel });
         this.emit('welcome', { sessionId: ev.sessionId, role: ev.role, channels: ev.channels, qos: ev.qos, pathLabel: ev.pathLabel, transport: ev.transport });
         break;
-      case 'want-rtc': void this.openWebRtc(ev.sessionId); break;
+      case 'want-rtc': void this.openWebRtc(ev.sessionId, ev.timeoutMs); break;
       case 'relaying':
         // Not a failure yet: the diagnosis is kept so the UI can say why the
         // session is relayed, and `p2p-failed` stays for the real thing.

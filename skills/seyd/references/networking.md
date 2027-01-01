@@ -40,15 +40,16 @@ A page on a public origin is refused a connection to a private address
 unless the user allows Chrome's local-network-access prompt; a same-LAN
 pilot then falls through `host` to a hairpin over `srflx` or `portmap`.
 
-## WebRTC, when QUIC does not connect
+## WebRTC, the standard route
 
-If the race fails and the robot offers WebRTC (on by default; needs H.264 on
-the first video channel), the engine tries it next: `connecting` stays the
-state, `pathLabel` becomes `webrtc`, `transport` stays `'p2p'`. Channels,
+A robot with at most one video channel, in H.264, asks pilots to try WebRTC
+first and QUIC second; nothing has to be set. While trying, `connecting` is the
+state. Once connected, `pathLabel` becomes `webrtc`, `transport` stays `'p2p'`. Channels,
 roles, commands and messages work the same. What differs, and what the plan
 has to say:
 
-- Only the first video channel is carried. Several cameras need QUIC.
+- Only the first video channel is carried. Several cameras need QUIC,
+  and such a robot asks for QUIC first by itself.
 - `g2gP50Ms` is `null`; `PilotStats.webrtc` holds the browser's counters.
 - Each session takes a random UDP port on the robot. A firewall that names
   ports needs `webrtc = false` in `seydd.toml` (`AgentConfig.webrtc` in Rust;
@@ -58,11 +59,17 @@ has to say:
   is reported as direct.
 
 `transport` (`auto`, `quic`, `webrtc`) on the session or element picks one.
-Leave it at `auto` unless comparing.
+Leave it at `auto` unless the plan says why not. `prefer_webrtc` in `seydd.toml`
+(`AgentConfig.prefer_webrtc`, an `Option<bool>`, in Rust; C and Python take the
+automatic choice) sets the order for every pilot of a robot. The fallback stays: 6 s
+for WebRTC before QUIC is tried, up to 10 s the other way round.
 
-**Operators on iPhones:** QUIC never connects there and takes 10 s to give up. Set
-`prefer_webrtc = true` in `seydd.toml` (`AgentConfig.prefer_webrtc` in Rust; not
-settable from C or Python) and pilots try WebRTC first, QUIC second.
+**QUIC is the expert's choice** for the lowest delay: `transport: 'quic'` with
+`presentationDelayMs: 0`, on Chrome or Edge, at the price of less even motion. Suggest it
+only to a user who has driven with the standard route and wants quicker reactions.
+
+**Operators on iPhones** need WebRTC: QUIC never connects there. A robot with several
+cameras makes them wait 10 s first; set `prefer_webrtc = true` if they can do with one.
 
 ## The relay decision
 

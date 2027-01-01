@@ -56,11 +56,12 @@ pub struct AgentConfig {
     /// to be H.264; a robot whose first video channel is anything else does not
     /// offer it.
     pub webrtc: bool,
-    /// Ask pilots to try WebRTC first and QUIC when that fails, the other way
-    /// round from the default. For a robot whose visitors mostly come from
-    /// iPhones, where a QUIC attempt costs 10 s before it gives up. A pilot that
-    /// names its `transport` itself is not affected.
-    pub prefer_webrtc: bool,
+    /// Which one pilots try first: WebRTC (`true`) or QUIC (`false`), with the
+    /// other as the fallback. `None`, the default, means WebRTC, which works in
+    /// every browser, unless the robot has several video channels: WebRTC
+    /// carries only the first. A pilot that names its `transport` itself is not
+    /// affected.
+    pub prefer_webrtc: Option<bool>,
     /// Admit pilots that present no session token (ADR 0012). For a local
     /// development cloud, which accepts pilots without one; never for a robot
     /// that moves or a camera that matters. `SEYD_ALLOW_ANONYMOUS_PILOTS=1`
@@ -92,7 +93,7 @@ impl Default for AgentConfig {
             agent_version: concat!("seyd-core/", env!("CARGO_PKG_VERSION")).into(),
             relay: true,
             webrtc: true,
-            prefer_webrtc: false,
+            prefer_webrtc: None,
             allow_anonymous_pilots: false,
             message_share: DEFAULT_MESSAGE_SHARE,
         }
@@ -238,7 +239,7 @@ impl Agent {
                 cfg.max_sessions,
                 cfg.relay,
                 offers_webrtc(&cfg, &specs),
-                cfg.prefer_webrtc,
+                prefers_webrtc(&cfg, &specs),
             )?)
             .await;
 
@@ -649,7 +650,7 @@ async fn announce(lc: &mut Lifecycle, host: &mpsc::Sender<AgentEvent>) -> bool {
         lc.cfg.max_sessions,
         lc.cfg.relay,
         offers_webrtc(&lc.cfg, &lc.specs),
-        lc.cfg.prefer_webrtc,
+        prefers_webrtc(&lc.cfg, &lc.specs),
     ) {
         Ok(a) => {
             let report = a.nat_report.clone();
@@ -755,6 +756,16 @@ fn offers_webrtc(cfg: &AgentConfig, specs: &[ChannelSpec]) -> bool {
     cfg.webrtc && video.map_or(true, |v| v.codec.starts_with("avc1") || v.codec == "h264")
 }
 
+/// WebRTC first is what the robot asks for, unless told otherwise, as long as it
+/// loses nothing by it: only the first video channel travels over WebRTC.
+fn prefers_webrtc(cfg: &AgentConfig, specs: &[ChannelSpec]) -> bool {
+    let videos = specs
+        .iter()
+        .filter(|s| s.kind == crate::ChannelKind::Video)
+        .count();
+    offers_webrtc(cfg, specs) && cfg.prefer_webrtc.unwrap_or(videos <= 1)
+}
+
 /// Answer a pilot's WebRTC offer and hand the session to the engine once it
 /// has connected (ADR 0014).
 async fn open_webrtc(
@@ -839,7 +850,7 @@ fn build_announce(
         max_sessions,
         relay,
         webrtc,
-        prefer_webrtc: webrtc && prefer_webrtc,
+        prefer_webrtc,
     })
 }
 
@@ -950,5 +961,33 @@ mod tests {
         };
         assert_eq!(fps.advertise(&newer), vec![newer.fingerprint_hex()]);
         assert!(fps.old.is_none());
+    }
+    #[test]
+    fn webrtc_goes_first_unless_it_would_lose_a_camera() {
+        let spec = |id: u8, kind: &str, codec: &str| -> ChannelSpec {
+            serde_json::from_value(
+                serde_json::json!({ "id": id, "kind": kind, "name": "x", "codec": codec }),
+            )
+            .unwrap()
+        };
+        let one = [spec(0, "video", "avc1.42001f"), spec(1, "command", "json")];
+        let two = [spec(0, "video", "h264"), spec(1, "video", "h264")];
+        let hevc = [spec(0, "video", "hvc1.1.6.L93.B0")];
+        let auto = AgentConfig::default();
+        assert!(prefers_webrtc(&auto, &one));
+        assert!(prefers_webrtc(&auto, &one[1..]), "no video to lose");
+        assert!(!prefers_webrtc(&auto, &two));
+        assert!(!prefers_webrtc(&auto, &hevc), "not offered");
+        let said = |p| AgentConfig {
+            prefer_webrtc: Some(p),
+            ..Default::default()
+        };
+        assert!(!prefers_webrtc(&said(false), &one));
+        assert!(prefers_webrtc(&said(true), &two));
+        let off = AgentConfig {
+            webrtc: false,
+            ..said(true)
+        };
+        assert!(!prefers_webrtc(&off, &one), "switched off");
     }
 }

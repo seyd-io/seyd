@@ -110,7 +110,6 @@ async fn main() -> anyhow::Result<()> {
         credential_path: args.credential.clone(),
         quic_port: args.quic_port,
         max_sessions: args.max_sessions,
-        prefer_webrtc: true, // visitors come with their phones
         channels: vec![
             channel(VIDEO, ChannelKind::Video, "main", "avc1.42c01f"),
             channel(TELEMETRY, ChannelKind::Sensor, "telemetry", "json"),

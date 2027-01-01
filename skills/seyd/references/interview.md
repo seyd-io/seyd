@@ -111,9 +111,9 @@ whose answer you already have and explain the ones the user finds odd.
     *Decides access:* console users with roles and grants; the user's backend
     with an API key minting session tokens; a public grant.
 19. **Which browser and device?** Chrome or Edge on desktop or Android work.
-    Chrome on an iPhone works over WebRTC; if operators use iPhones, plan
-    `prefer_webrtc = true` on the robot (`networking.md`). Safari and Firefox are
-    untested: if one is required, try it first.
+    Firefox and Chrome on an iPhone work over WebRTC, the standard route for a
+    robot with one camera (`networking.md`). Safari connects, but its picture is
+    unconfirmed: if it is required, try it first.
     *A hard constraint to state in the plan.*
 20. **Is there an existing operator web app, and which framework?** React,
     Vue, Svelte, plain HTML, none.

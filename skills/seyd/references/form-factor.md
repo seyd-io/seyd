@@ -56,13 +56,13 @@ against the header.
 - **`max_bitrate_kbps`, `relay`, `webrtc`, `prefer_webrtc` and `recovery_ladder`** are settable in
   `seydd.toml` and `AgentConfig`/`ChannelSpec` (Rust), not through the C ABI
   or Python yet; those take the defaults (no publisher limit, relay and
-  WebRTC allowed, QUIC tried first, ladder on).
+  WebRTC allowed and first with one camera, ladder on).
 - **The daemon's video inputs are `rtsp://` and `rtp://` only**, with codecs
   H.264 (`avc1.…`, RTSP and RTP), H.265 (`hev1.…`/`hvc1.…`, RTSP and RTP) and
   MJPEG (`mjpeg`, RTSP only; the daemon refuses `rtp://` MJPEG). Sensor input
   and command output are `udp://` or `tcp://`.
-- **The pilot is Chrome or Edge**, desktop or Android. Chrome on an
-  iPhone works over WebRTC (set `prefer_webrtc`); Safari and Firefox are untested. There is no native pilot SDK; mobile SDKs come when a
+- **The pilot is a browser**: Chrome or Edge, desktop or Android. Over WebRTC also
+  Firefox and Chrome on an iPhone. Safari connects, but its picture is unconfirmed. There is no native pilot SDK; mobile SDKs come when a
   customer needs them.
 - **One signal server per robot and pilot.** Both must use the same
   `signal_url`; that is where the introduction happens.

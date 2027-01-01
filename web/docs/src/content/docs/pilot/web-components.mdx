@@ -11,7 +11,7 @@ import demoMain from '@repo/web/demo/src/main.ts?raw';
 
 ## Browser support
 
-Chrome and Edge, on desktop and on Android, are what we test. On an iPhone, Chrome has connected over WebRTC ([ADR 0014](/docs/reference/adr/0014-webrtc-as-a-second-transport/)), on Wi-Fi and on a mobile network, with video and controls. QUIC does not connect there, which costs 10 s unless the robot sets [`prefer_webrtc`](/docs/networking/reachability/#webrtc-when-quic-does-not-connect). Safari itself and Firefox are untested; try yours before you plan on it.
+Chrome and Edge, on desktop and on Android, are what we test. Over [WebRTC](/docs/networking/reachability/#webrtc), which a robot with one camera uses by itself, Firefox 162 on a Mac has shown video and messages, and so has Chrome on an iPhone, on Wi-Fi and on a mobile network. Safari 26.6 on a Mac has connected and received messages, but we have not yet seen its picture. QUIC does not connect on an iPhone, which costs 10 s there if the robot prefers QUIC.
 
 ## `<seyd-video>`
 
@@ -31,7 +31,7 @@ Every attribute the element observes, from `sdks/js/web/src/seyd-video.ts`:
 | `trace` | Present or absent. When present, every stats snapshot carries a per-frame pipeline trace in its `trace` field; `tools/latency-ab.py` reads it. |
 | `paths` | Comma-separated candidate labels to race, such as `srflx` or `host,portmap`; every other candidate is left out. A label that matches nothing (`none`) makes the race fail at once, which is how the relay is exercised on demand. |
 | `presentation-delay` | Milliseconds to hold each decoded frame behind the capture timeline ([ADR 0005](/docs/reference/adr/0005-presentation-pacing/)). Overrides the profile's value; `0` restores decode on arrival. On WebRTC it is how long the browser is asked to hold a frame, and unset means 0. |
-| `transport` | `quic` or `webrtc` uses only that direct transport. `auto`, or no attribute, tries QUIC and then [WebRTC](/docs/networking/reachability/#webrtc-when-quic-does-not-connect), or WebRTC first if the robot asks for that. |
+| `transport` | `quic` or `webrtc` uses only that direct transport. `auto`, or no attribute, tries [WebRTC](/docs/networking/reachability/#webrtc) and then QUIC, or QUIC first if the robot asks for that. |
 | `relay` | `0`, `false` or `off` refuses the cloud relay, so a failed race ends in a diagnosis instead. Any other value, or no attribute, allows it. |
 
 Changing `qos` applies live. Changing any other attribute closes the session and starts a new one, and changes that arrive in the same task are coalesced into one start, so a framework that sets `robot-id`, `signal-url` and `token` one after the other starts exactly one session. The element also waits while Chrome is prerendering the page, so a prediction from the address bar cannot take a driver slot nobody asked for.

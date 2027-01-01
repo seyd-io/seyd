@@ -558,7 +558,7 @@ begins with compiling Rust.
     messages return, on a session that is otherwise up.
 
 43. **WebRTC as a second transport** (owner, 2026-12-30: a transport of our own
-    has no value in itself). **ADR 0014, accepted: keep both, QUIC first.** The
+    has no value in itself). **ADR 0014, accepted: keep both; which goes first is item 44.** The
     comparison is done (`tools/transport-compare`): ours is better at scattered
     loss, WebRTC on a link narrower than the video, and neither at loss in
     bursts. Built on both ends, with `transport` to choose. Left: the owner's
@@ -571,8 +571,8 @@ begins with compiling Rust.
 44. **WebRTC as the standard route** (owner, 2027-01-01; ADR 0014, last section).
     Every robot tries WebRTC first, then QUIC, then the relay; QUIC becomes the expert
     setting for a lower delay. Needs: several cameras over WebRTC (with 35), TURN shown
-    as relayed, and Safari and Firefox tested. Robots with one camera can change
-    first. *Done when* a robot with two cameras is driven from Safari, Firefox and
+    as relayed, and a picture seen in Safari. **Built for robots with one camera
+    (2027-01-01)**; Firefox works. *Done when* a robot with two cameras is driven from Safari, Firefox and
     Chrome with no transport setting anywhere, and the guides present QUIC as the
     expert's choice.
 

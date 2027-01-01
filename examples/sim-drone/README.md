@@ -48,8 +48,8 @@ at the top of `src/world.rs`, and the light is in `src/shader.wgsl`.
   may fly again, if nobody else is.
 - **Coming back**: a driver who returns within 30 s goes on from where the drone
   is, so that a phone may change network. After that the next one starts at the pad.
-- **Phones**: it asks for WebRTC first (`prefer_webrtc`, ADR 0014), because on an
-  iPhone the QUIC attempt costs 10 s.
+- **Phones**: it has one camera, so pilots try WebRTC first (ADR 0014), which is what an
+  iPhone needs.
 - **Video** (`src/video.rs`): keyframes when Seyd asks for one, the bitrate Seyd
   asks for up to 3.5 Mbps, no B-frames.
 - **Idle**: it draws and encodes only while someone watches.

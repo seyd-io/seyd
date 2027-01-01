@@ -111,9 +111,9 @@ The public pilot page at `/pilot/` reads these from the URL and sets the matchin
 | `?signal=<ws url>` | The signal server; default is the page's own host. |
 | `?token=<jwt>` | A session token from the console's "open pilot" or your backend. Without it the page asks the server for one, which works only for a public robot. |
 | `?qos=latency`, `balanced`, `quality` | The profile; remembered in `localStorage`. |
-| `?loss=0.05&burst=3` | Inject 5 % chunk loss at the pilot in bursts of 3, to watch FEC, recovery and the HUD's loss lines. No effect on the video of a WebRTC session. |
+| `?loss=0.05&burst=3` | Inject 5 % chunk loss at the pilot in bursts of 3, to watch FEC, recovery and the HUD's loss lines. QUIC only, so the session starts there. |
 | `?paths=none` | Race no candidates, so QUIC fails at once and WebRTC is tried. With `&transport=quic` the relay is exercised. `?paths=srflx` races only that label. |
-| `?transport=webrtc`, `quic` | Use only that direct transport, to compare them on the same robot. |
+| `?transport=webrtc`, `quic` | Use only that direct transport, to compare them on the same robot. `?transport=quic&pd=0` is the lowest delay Seyd offers, with less even motion. |
 | `?relay=0` | Refuse the relay, so a failed race shows the diagnosis instead; for diagnosing the direct path. |
 | `?pd=0` | Presentation delay in ms; `0` is decode on arrival, for an A/B against the paced default. |
 | `?trace=1` | Collect the per-frame trace that `latency-ab.py` reads. |

@@ -110,9 +110,9 @@ Clarifications (from the first implementation):
 ## WebRTC (ADR 0014)
 
 After an `offer` with `webrtc: true` a pilot may send one SDP offer for the
-session: after its QUIC race failed, or instead of racing. The server passes it to
+session: before its QUIC race, after it failed, or instead of it. The server passes it to
 the robot unread, and the answer back. With `prefer_webrtc: true` the robot asks
-for that before the race; a pilot told which transport to use does not follow it. Both descriptions are complete: there are
+for that before the race, as a robot with one camera does by default; a pilot told which transport to use does not follow it. Both descriptions are complete: there are
 no later messages with addresses.
 
 `error` is one of `unknown-session` (the robot was not told about it, or it has

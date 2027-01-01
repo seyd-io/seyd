@@ -9,8 +9,8 @@ import { SeydSession, SeydSessionOptions, SessionState } from '@seyd/core';
  * direct path connects and the robot allows it, the session is carried by the
  * cloud relay (ADR 0010): the status line says so and an amber RELAY badge
  * stays up for as long as it lasts. `relay="0"` disables the fallback.
- * `transport="webrtc"` or `"quic"` uses only that one; unset tries QUIC, then
- * WebRTC (ADR 0014).
+ * `transport="webrtc"` or `"quic"` uses only that one; unset tries WebRTC,
+ * then QUIC, or as the robot asks (ADR 0014).
  * When the robot ends the session (ADR 0015) it stays closed: listen for
  * `ended` on `.session`, and put a fresh token on the element to start again.
  * Properties: `.session` (SeydSession), `.canvas`. The status line can be
