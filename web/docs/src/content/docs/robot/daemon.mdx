@@ -136,12 +136,14 @@ Three generic interfaces connect the daemon to your own code. None of them knows
 {"type": "session", "state": "started"|"ended", "session_id": "…", "role": "driver"|"observer", "sessions": 1}
 {"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"|"too-old"}
 {"type": "message-gap", "channel": 4, "missed": 1, "reason": "undelivered"}
+{"type": "silence", "channel": 3, "silent": true|false}
 ```
 
 - `video-config` is Seyd's targets for the encoder. It is sent once at start (`reason: "profile"`), when the profile changes (`"pilot-request"`), and whenever the closed-loop controller moves the request inside the ceiling (`"abr-down"`, `"abr-up"`). The publisher decides resolution, preset and VBV; Seyd states only what the transport can observe.
 - `recovery-request` means a pilot needs a recovery point now. Answer it. Keyframes are on demand ([ADR 0009](/docs/reference/adr/0009-keyframes-on-demand/)): with nobody answering, a joining pilot waits up to `maxGopMs` for a first picture.
 - `layer` says the relayed simulcast layer changed. Force a keyframe on the named stream if you can; Seyd switches on that layer's next keyframe either way.
 - `session` lets robot-side code park actuators when the last driver leaves.
+- `silence` says that a command channel has passed its [deadline](/docs/robot/messages/#when-the-messages-stop), or is back. The robot itself is stopped by the channel's `on_silence`.
 - `message-gap` says that messages are missing and will not come. The reasons are on [Messages](/docs/robot/messages/#when-messages-are-missing).
 
 The full semantics, including the recovery ladder and the rate limit, are on [The publisher contract](/docs/robot/publisher-contract/).

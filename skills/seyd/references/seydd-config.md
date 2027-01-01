@@ -52,6 +52,8 @@ One per channel; numbered from 1 in file order, and that numbering is what the p
 | `max_message_bytes` | integer | no | `0`/`false` | The largest message a `sensor` or `command` channel carries, in bytes; larger ones are refused. 0 (the default) means 65507 over `udp://`, which is also the most a datagram holds, and 1048576 (1 MiB) over `tcp://`, where it can be at most 16777216 (16 MiB). |
 | `retain` | boolean | no | `0`/`false` | Keep the last message of a `sensor` channel and give it to each pilot who joins. For a map or a configuration that is published once. |
 | `max_age_ms` | integer | no | empty | Drop a driver message on a `command` channel that is more than this many milliseconds old when it arrives, and report it as a `message-gap` with reason `too-old`. 0 never drops. Not set, it is 2000 on an `every` channel, and nothing is dropped on a `latest` one. |
+| `deadline_ms` | integer | no | `0`/`false` | The longest a `sensor` or `command` channel may go without a message, in milliseconds; 0 (the default) is no limit. When it passes, and again when messages are back, it is reported once: for commands as `silence` on the publisher-control port, from the first command on, and for sensors in the operator's page. Set it to several times the interval between messages. |
+| `on_silence` | string | no | empty | What the daemon sends to a `command` channel's `output` when `deadline_ms` passes without a command, as if the driver had sent it: the message that makes your robot stop, such as `{"stop":true}`. |
 
 ## `[[channel.layer]]`
 

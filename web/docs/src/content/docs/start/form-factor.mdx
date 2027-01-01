@@ -74,7 +74,8 @@ The rules are the same everywhere too:
   publisher-control port). Ignoring them means Seyd cannot act on a congested
   link. See [The publisher contract](/docs/robot/publisher-contract/).
 - **Park actuators when a session ends.** The event fires whether the pilot
-  said goodbye or simply vanished.
+  said goodbye or simply vanished, but up to ten seconds late. To stop sooner,
+  give the command channel a [deadline](/docs/robot/messages/#when-the-messages-stop).
 
 ## One gap to know about
 

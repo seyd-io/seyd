@@ -89,7 +89,7 @@ connection; use it for anything that must reconnect), `token` (a fixed one), `ca
 nothing else may draw on it), `emitFrames` (also emit `frame` events to
 render yourself; you must `close()` each `VideoFrame`), `host`, `worker`,
 `qos`, `loss`, `trace`, `paths`, `clientName`, `presentationDelayMs`,
-`retryMs` (default 15000), `transport` (`auto`, the default, tries WebRTC and
+`retryMs` (default 15000), `deadlines` (ms by sensor channel name), `transport` (`auto`, the default, tries WebRTC and
 then QUIC, or the other way round for a robot with several cameras or `prefer_webrtc = false`; `quic`; `webrtc`), `iceServers` (STUN/TURN for WebRTC),
 `relay` (default `true`), `allowMultiple`
 (default: a second `connect()` to the same robot from one document closes
@@ -120,6 +120,7 @@ Events (`session.on(type, handler)` returns an unsubscribe):
 | `frame` | `{ channel, frame }` | Only with `emitFrames`; already paced; close the frame |
 | `sensor` | `{ channel, seq, data, raw, sendTs }` | `data` is parsed JSON for codec `json` (`null` if unparsable); `raw` always |
 | `message-gap` | `{ channel, missed, reason }` | Messages lost for good. `skipped`: sensor messages, this pilot was too slow. `not-sent`: your commands, the link died first; tell the operator, never resend by yourself. `too-old`: the robot dropped your command because it came too late; same rule |
+| `silence` | `{ channel, silent }` | A sensor channel passed its deadline (`deadline_ms` from the robot, or the `deadlines` option by channel name), or is back. Show the value as old in between |
 | `ended` | `{ reason }` | The robot's program ended the session (`time-limit` or its own word). It is `closed` and will not reconnect; tell the operator, and create a new session with a fresh token only when they ask |
 | `link` | `{ state, rttMs, offsetUs, lossPct, degradedPicture }` | `good` / `degraded` (loss ≥ 1 %) / `poor` (≥ 5 %, or a lost keyframe) / `lost` |
 | `stats` | `PilotStats` | Every 500 ms; `transport` is `'p2p'` or `'relay'` |

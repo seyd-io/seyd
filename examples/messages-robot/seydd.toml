@@ -16,6 +16,7 @@ credential_path = "./robot.key"
 kind  = "sensor"
 name  = "position"
 input = "udp://127.0.0.1:5002"
+deadline_ms = 1000       # the operator is told when it stops coming
 
 # Said once: every line arrives, in order.
 [[channel]]
@@ -34,10 +35,14 @@ input  = "tcp://127.0.0.1:5005"
 retain = true
 
 # Motion is always "latest", the default. Late steering is wrong steering.
+# The operator's page sends it ten times a second. When nothing has come for half
+# a second, whatever the cause, the daemon tells the robot to stop.
 [[channel]]
-kind   = "command"
-name   = "drive"
-output = "udp://127.0.0.1:5010"
+kind        = "command"
+name        = "drive"
+output      = "udp://127.0.0.1:5010"
+deadline_ms = 500
+on_silence  = '{"stop":true}'
 
 # Said once: a lost "dock" or "take photo" would be a silent failure. One that
 # is more than two seconds late is dropped, and the operator is told.
@@ -50,4 +55,4 @@ max_message_bytes = 4096
 max_age_ms        = 2000   # the default for commands on "every"
 
 [publisher_control]
-udp = "127.0.0.1:5004"   # `session` and `message-gap` events
+udp = "127.0.0.1:5004"   # `session`, `message-gap` and `silence` events

@@ -149,6 +149,7 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
             max_message_bytes: c.message_limit(),
             retain: c.retain,
             max_age_ms: c.max_age_ms,
+            deadline_ms: c.deadline_ms,
         })
         .collect();
 
@@ -284,6 +285,15 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
                     }
                     AgentEvent::MessageGap { signal_id, channel, missed, reason } => {
                         publisher.send(&serde_json::json!({"type":"message-gap","session_id":signal_id,"channel":channel,"missed":missed,"reason":reason.as_str()}));
+                    }
+                    AgentEvent::Silence { channel, silent } => {
+                        let stop = cfg.channels[(channel - 1) as usize].on_silence.clone();
+                        if let (true, Some(stop), Some(out)) = (silent, stop, outputs.get(&channel)) {
+                            if !out.send(stop.into()) {
+                                let _ = lost_tx.send((channel, 1));
+                            }
+                        }
+                        publisher.send(&serde_json::json!({"type":"silence","channel":channel,"silent":silent}));
                     }
                     AgentEvent::RequestedConfig(v) => { publisher.send(&v); }
                     AgentEvent::RecoveryRequest { channel, kind, reason } => {

@@ -80,6 +80,13 @@ pub struct ChannelSpec {
     /// on a `latest` one. Local to the agent: not announced.
     #[serde(default, skip_serializing)]
     pub max_age_ms: Option<u32>,
+    /// The longest a sensor or command channel may go without a message, in
+    /// milliseconds; 0 = no limit (ADR 0018). The receiving end reports it once
+    /// when that passes and once when messages are back: for commands the robot,
+    /// as [`AgentEvent::Silence`](crate::AgentEvent::Silence), from the first
+    /// command on; for sensors the pilot.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub deadline_ms: u32,
 }
 
 /// How old a command on an `every` channel may be when it sets no

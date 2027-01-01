@@ -29,7 +29,7 @@ static void on_sigint(int sig) {
 static void on_command(void *user, uint8_t channel, const uint8_t *data,
                        size_t len) {
     (void)user;
-    printf("mode (channel %u): %.*s\n", channel, (int)len, (const char *)data);
+    printf("command (channel %u): %.*s\n", channel, (int)len, (const char *)data);
 }
 
 static void on_message_gap(void *user, const char *session_id, uint8_t channel,
@@ -38,6 +38,13 @@ static void on_message_gap(void *user, const char *session_id, uint8_t channel,
     /* `too-old` is a command that was not carried out; the operator is told. */
     printf("%u message(s) missing on channel %u for %s: %s\n", missed, channel,
            session_id, reason);
+}
+
+static void on_silence(void *user, uint8_t channel, bool silent) {
+    (void)user;
+    (void)channel; /* only `drive` has a deadline */
+    /* Here a real robot stops its motors. */
+    printf("%s\n", silent ? "stop: nobody is driving" : "driving again");
 }
 
 /* Add a channel and say how it treats its messages. 0 when that failed. */
@@ -81,6 +88,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     seyd_set_on_message_gap(agent, on_message_gap, NULL);
+    seyd_set_on_silence(agent, on_silence, NULL);
 
     /* All zeroes: the newest message counts, and 1 MiB is the most. */
     uint8_t position = add(agent, SEYD_CHANNEL_SENSOR, "position",
@@ -93,7 +101,11 @@ int main(int argc, char **argv) {
                        (seyd_message_options){.delivery = SEYD_DELIVERY_EVERY,
                                               .max_message_bytes = 4096,
                                               .max_age_ms = 2000});
-    if (!position || !log || !map || !mode ||
+    /* Sent many times a second. Half a second without one is a lost operator. */
+    uint8_t drive = add(agent, SEYD_CHANNEL_COMMAND, "drive",
+                        (seyd_message_options){0});
+    if (!position || !log || !map || !mode || !drive ||
+        seyd_channel_set_deadline(agent, drive, 500) != SEYD_OK ||
         seyd_agent_start(agent) != SEYD_OK) {
         fprintf(stderr, "start: %s\n", seyd_last_error());
         seyd_agent_destroy(agent);

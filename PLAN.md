@@ -440,7 +440,8 @@ flights:
     transport is alive, when they last sent anything, and (via the SDK)
     whether their tab is visible. Standard `driver-idle` / `driver-gone`
     events to the robot with a configurable timeout, in `seydd.toml` and
-    the C ABI, make the safety behaviour one tested thing.
+    the C ABI, make the safety behaviour one tested thing. *Mostly met by ADR 0018:
+    silence on a command channel. Left: whether the operator's tab is visible.*
 26. **Session continuity across a reload.** A page reload is a new
     session; the robot sees "last driver left" and the drone lands. A grace
     period in which the same pilot resumes their session, keeping the driver
@@ -536,26 +537,18 @@ begins with compiling Rust.
 40. **A cloud a fleet can lean on.** Item 23 as written, then more than one
     signal server instance on shared presence. *Done when* a deploy under a
     hundred simulated robots ends no session and refuses no new one.
-41. **Safe hand-over.** An observer can ask for the wheel and is promoted when
-    the driver leaves (with item 25); a command channel can declare how long
-    silence may last before the agent tells the robot to stop, instead of every
-    integrator writing that timer. *Done when* pulling the operator's network
-    cable stops the example robot with no code in the example.
+41. **Safe hand-over.** *Losing contact is built (2027-01-01, ADR 0018)*: a
+    command channel has a `deadline_ms`, and the daemon sends the robot its own stop
+    message when that passes. Checked with a browser that was killed and one that was
+    frozen: the robot got its stop 0.5 s after the last command, with no code.
+    **Left:** an observer can ask for the wheel and is promoted when the driver
+    leaves. Needs the cloud and a decision of its own.
 
-42. **A deadline on the receiving end** (owner, 2026-12-30; not started,
-    compare before designing). A developer sets how long a channel may stay
-    silent, and is told when a periodic, unreliable message stops coming:
-    lost sensor data in the operator's app, lost steering commands on the
-    robot. What exists: the browser's `link` event is one verdict on the whole
-    connection; `on_session_ended` fires when the pilot is gone, not when
-    commands pause; sensor messages carry a sequence number, so a gap shows
-    only once the next one arrives; and the Tello bridge writes its own timer
-    for sticks (`--hold-ms`). ADR 0013's `max_age_ms` and gap event judge
-    messages that arrive. ROS 2 and DDS call this the *deadline* policy, so
-    items 34 and 38 can map to it. It would supply the command timer in 41 and
-    part of 25: design the three together. *Done when* both ends can set a
-    deadline per channel and get one event when it is missed and one when
-    messages return, on a session that is otherwise up.
+42. **A deadline on the receiving end.** **Built (2027-01-01, ADR 0018)**, for
+    both directions, in the core, the daemon, C, Python and the browser. Left: map it
+    to the *deadline* policy of ROS 2 and DDS in items 34 and 38, and let the
+    Tello bridge use it in place of its own timer (`--hold-ms`), which means a new
+    round of bench tests.
 
 43. **WebRTC as a second transport** (owner, 2026-12-30: a transport of our own
     has no value in itself). **ADR 0014, accepted: keep both; which goes first is item 44.** The

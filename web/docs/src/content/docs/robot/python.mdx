@@ -78,7 +78,8 @@ Walking through it:
 - **Handlers run on one Seyd thread and must not block.** A slow handler delays every later event. Queue the work and return; do no I/O in a handler.
 - **`push_frame` and `push_message` never block.** A frame arriving while the previous one is still going out is dropped by admission control and counted in `agent.counters.frames_dropped_backlog`. Keyframes are never dropped. This is whole frame or nothing: a torn frame costs a GOP, a skipped frame costs a frame.
 - **Pass the encoder's own `capture_ts_us`** whenever you have it. The pilot paces presentation on the source's capture clock ([ADR 0005](/docs/reference/adr/0005-presentation-pacing/)); passing "now" adds jitter the pilot cannot remove.
-- **Park actuators in `on_session_ended`.** It fires whether the pilot said goodbye or simply vanished.
+- **Park actuators in `on_session_ended`.** It fires whether the pilot said goodbye or simply vanished, in the second case up to ten seconds late.
+- **Stop in `on_silence`.** Give a command channel that moves something a [deadline](/docs/robot/messages/#when-the-messages-stop), and it is called that soon after the last command.
 - **Answer `on_requested_config` and `on_recovery_request`.** `on_requested_config` is the one place Seyd talks to your encoder: a bitrate ceiling, a latency budget, a GOP bound. Ignore it and Seyd's rate control cannot act on a congested link. `on_recovery_request` carries `ltr`, `intra_refresh` or `idr`; answer with what your encoder can do, and treat `maxGopMs` as a long ceiling, never a one-second IDR cadence ([ADR 0009](/docs/reference/adr/0009-keyframes-on-demand/)).
 
 Simulcast layers ([ADR 0008](/docs/reference/adr/0008-simulcast/)) are not exposed by the Python SDK yet; they are on the [C ABI](/docs/robot/c/) and in the daemon.

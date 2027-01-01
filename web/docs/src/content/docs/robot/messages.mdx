@@ -39,7 +39,7 @@ The same robot, as a daemon configuration, in Python and in C. Each is a complet
 </TabItem>
 </Tabs>
 
-In Rust, the same settings are fields of `ChannelSpec`: `delivery`, `max_message_bytes`, `retain` and `max_age_ms`.
+In Rust, the same settings are fields of `ChannelSpec`: `delivery`, `max_message_bytes`, `retain`, `max_age_ms` and `deadline_ms`.
 
 The pilot does not choose. It reads the setting from the robot, in `delivery` on each entry of `session.channels`.
 
@@ -122,7 +122,30 @@ After a stall in the network, a command can arrive seconds after the operator ga
 - A large command is judged when it starts to arrive, so a mission plan that takes ten seconds to send is not too old for that. One waiting behind it may be: give large files a channel of their own.
 - If the operator's computer has just been asleep, its commands may be dropped as too old for the first few seconds.
 
-This does not replace stopping the robot when steering commands stop coming. No command arrives then, so there is nothing to judge.
+This does not stop the robot when steering commands stop coming. No command arrives then, so there is nothing to judge. That is what a deadline is for.
+
+## When the messages stop
+
+Set `deadline_ms` on a channel to say how long it may go without a message. The receiving end is told once when that time has passed, and once when messages are back. It makes no difference why they stopped: a dead link, a closed page, or an operator who let go.
+
+**Commands.** The robot watches, from the first command on. In the daemon, `on_silence` is a message that it then sends to the channel's `output`, as if the operator had sent it. If your robot already understands a stop command, that is all you need, as on the `drive` channel in the [example](#declare-it-on-the-robot).
+
+**Sensors.** The operator's page watches, from the moment it is connected, and gets a `silence` event. Mark the value on the screen as old, so that nobody takes a dead sensor for a robot standing still. A page can set its own limits with the `deadlines` option of `SeydSession`.
+
+| Where | Set it | Be told |
+|---|---|---|
+| Daemon | `deadline_ms`, and `on_silence` for commands | a `silence` message on the publisher-control port |
+| Python | `add_channel(…, deadline_ms=500)` | `agent.on_silence` |
+| C | `seyd_channel_set_deadline` | the callback set with `seyd_set_on_silence` |
+| Rust | `ChannelSpec::deadline_ms` | `AgentEvent::Silence` |
+| In the browser | `deadlines`, or as the robot says | the `silence` event, for sensor channels |
+
+- **Send more often than the deadline.** The pilot SDK never repeats a command for you. Send on a timer for as long as the operator is in control, also when the joystick is still, several times per deadline. Commands sent only when something changes will trip it.
+- **Leave room for the network.** A mobile link can pause for a few hundred milliseconds without being lost. Start at 500 ms and lower it if the robot moves fast.
+- **A hidden browser tab slows down** to about one message a second, so a robot with a short deadline stops when the operator switches tab.
+- **It is not a safety function.** It runs inside Seyd, in your robot's computer, and says nothing if that stops. A machine that can hurt someone needs its own stop, close to the motors, that does not depend on Seyd.
+
+The reasoning is in [ADR 0018](/docs/reference/adr/0018-losing-contact/).
 
 ## Older versions
 

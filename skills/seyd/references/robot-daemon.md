@@ -191,6 +191,12 @@ reported as `undelivered`. Copy the framing from `examples/messages-robot/robot.
 - `max_age_ms` on a command channel: drop a command older than this on arrival
   and tell both ends. 2000 unless set on `every`, off on `latest`; `0` is off.
   Give large commands a channel of their own, or they make those behind them old.
+- `deadline_ms` on any sensor or command channel that is repeated: the longest
+  silence. On a command channel add `on_silence`, the robot's own stop message;
+  the daemon sends it to `output` when no command has come for that long, whatever
+  the cause. **Every channel that moves something gets both.** Start at 500. Needs a
+  pilot that sends on a timer, not on change. Not a safety function: the robot
+  still needs its own watchdog for the daemon or the computer stopping.
 - `max_message_bytes`: over `udp://` at most 65507, the default; over `tcp://`
   1 MiB unless set, at most 16 MiB. Set it low on a command channel. macOS sends at most 9216 bytes per
   UDP datagram unless `net.inet.udp.maxdgram` is raised.
@@ -206,7 +212,7 @@ is discarded. Then send less or raise the share, which lowers the video. A robot
 without video gives messages the whole bitrate.
 
 **Publisher control.** Bind the `[publisher_control]` port and consume
-best-effort JSON, one object per datagram, five types:
+best-effort JSON, one object per datagram, six types:
 
 ```json
 {"type": "video-config", "channel": 1, "profile": "balanced",
@@ -217,6 +223,7 @@ best-effort JSON, one object per datagram, five types:
 {"type": "session", "state": "started"|"ended", "session_id": "…", "role": "driver"|"observer", "sessions": 1}
 {"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"|"too-old"}
 {"type": "message-gap", "channel": 4, "missed": 1, "reason": "undelivered"}
+{"type": "silence", "channel": 3, "silent": true|false}
 ```
 
 - `video-config`: Seyd's targets for the encoder, sent once at start
@@ -232,6 +239,8 @@ best-effort JSON, one object per datagram, five types:
 - `layer`: the forwarded simulcast layer changed; force a keyframe on the
   named stream if possible so the switch lands on the next frame.
 - `session` with `state: "ended"` and `sessions: 0`: park actuators.
+- `silence`: a command channel passed its `deadline_ms`, or is back. For a log or a
+  lamp; `on_silence` has already told the robot.
 - `message-gap`: messages are missing and will not come. `too-old`: a command
   over `max_age_ms`, dropped. `undelivered`: your program did not take a command. `skipped`: commands the pilot gave up on. `overflow`: one slow
   pilot lost its queue of sensor messages. `session-ended`: a pilot left with

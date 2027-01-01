@@ -199,6 +199,18 @@ pub struct Channel {
     /// channel, and nothing is dropped on a `latest` one.
     #[serde(default)]
     pub max_age_ms: Option<u32>,
+    /// The longest a `sensor` or `command` channel may go without a message, in
+    /// milliseconds; 0 (the default) is no limit. When it passes, and again when
+    /// messages are back, it is reported once: for commands as `silence` on the
+    /// publisher-control port, from the first command on, and for sensors in the
+    /// operator's page. Set it to several times the interval between messages.
+    #[serde(default)]
+    pub deadline_ms: u32,
+    /// What the daemon sends to a `command` channel's `output` when `deadline_ms`
+    /// passes without a command, as if the driver had sent it: the message that
+    /// makes your robot stop, such as `{"stop":true}`.
+    #[serde(default)]
+    pub on_silence: Option<String>,
 }
 
 fn default_message_share() -> u32 {
@@ -343,6 +355,18 @@ impl Config {
                     c.name
                 );
             }
+            if c.deadline_ms != 0 && c.kind == ChannelKind::Video {
+                anyhow::bail!(
+                    "channel {:?}: `deadline_ms` is for sensor and command channels",
+                    c.name
+                );
+            }
+            if c.on_silence.is_some() && (c.kind != ChannelKind::Command || c.deadline_ms == 0) {
+                anyhow::bail!(
+                    "channel {:?}: `on_silence` is for command channels with a `deadline_ms`",
+                    c.name
+                );
+            }
             if c.max_age_ms.is_some() && c.kind != ChannelKind::Command {
                 anyhow::bail!("channel {:?}: `max_age_ms` is for command channels", c.name);
             }
@@ -466,9 +490,12 @@ mod tests {
         assert!(refused("input = \"udp://127.0.0.1:5002\"", udp).contains("65507"));
         assert!(refused("udp://127.0.0.1:5002", "http://127.0.0.1:5002").contains("tcp://"));
         assert!(refused("udp://127.0.0.1:5002", "udp://127.0.0.1").contains("port"));
-        let command = |line| format!("kind   = \"command\"\n{line}");
-        assert!(refused("kind   = \"command\"", &command("retain = true")).contains("retain"));
+        let command = |line| format!("kind        = \"command\"\n{line}");
+        assert!(refused("kind        = \"command\"", &command("retain = true")).contains("retain"));
         assert!(refused("retain = true", "max_age_ms = 5").contains("max_age_ms"));
+        assert!(refused("deadline_ms = 500", "deadline_ms = 0").contains("on_silence"));
+        let video = "kind = \"video\"";
+        assert!(refused("kind  = \"sensor\"", video).contains("deadline_ms"));
         assert!(refused("[agent]", "[agent]\nmessage_share = 0").contains("message_share"));
         let video = "kind = \"video\"\ndelivery = \"every\"";
         assert!(refused("kind  = \"sensor\"", video).contains("video"));
