@@ -187,23 +187,24 @@ Agent `NatReport` in `announce` (refreshed on network change): ipv4 `{local, pub
 | cert / token mismatch | Stale robot cert or token; reconnect. |
 
 ### 2.7 Landing page and public demo
-**As built (rewritten 2026-12-28): the landing page is `web/demo/index.html`**,
-served at `/` by seyd-signal together with the pilot page and the console. It
-gets the product idea (Context, above) across to an engineer who has a robot
-network to publish: a scene of the video-operator-control loop, which goes from
-place to place (under the sea, a wind farm, a city, a wetland) and changes its
-kind of connection with each; why Seyd treats
-video differently from a VPN or a general relay; what gets published from a
-camera, ROS 2 or DDS system; every way in, on the robot and in the app; how the
-same setup grows into QoS profiles, encoder control, simulcast, own login and
-fleets; and why point to point.
+**As built (rewritten 2027-01-01): the landing page is `web/demo/index.html`**,
+served at `/` by seyd-signal together with the pilot page and the console. Its
+reader is a robot engineer in a small team, not a streaming expert, so it speaks
+of driving, seeing and losing contact, and leaves codecs, repair and routers to
+the docs. Nine sections: the message over the moving scene; the robots anyone may
+drive now; the fields it is for, each as a moment, boats first; the four words of
+the message with a reason each (fast, secure, adaptive, point to point); the ways
+in, with one code example showing and the others behind tabs; four ways to go further,
+each a link into the docs; the help we offer; an engineer's questions; and how to
+reach us.
 
-**The page shows the whole idea, not the build status** (owner, 2026-12-28).
-It carries no "planned" labels; one line in the closing section says Seyd is in
-early access and that the docs show what runs today. Whatever the page shows
-ahead of the code must have an item in Milestone E, and the docs and the
-integration skill stay strictly factual. There is no contact address on it yet
-(owner, 2026-12-29); add one before the page is made findable. Three things
+**The page shows the idea, without status labels** (owner, 2026-12-28), and says
+nothing that is not true today. WebRTC is named once, as a plus; our own transport
+is the setting for even quicker reactions. ROS 2 and DDS are not shown as built: the
+page says that a node of your own hands the topics over (item 34 changes that). One
+line at the end says Seyd is in early access and that the docs show what runs today.
+There is no contact address yet: "Talk to us" leads to this repository's public
+issues until there is one. Three things
 stay off the page until they exist: a latency number (docs/latency-sources.md §0), prices, and
 customer or field claims.
 
@@ -473,8 +474,9 @@ flights:
 ---
 
 ### Milestone E — make the landing page literally true (2026-12-28)
-The landing page (§2.7) shows the whole idea. This is the ordered work that
-closes the distance, written from a read of the code and docs on 2026-12-28.
+The landing page (§2.7) showed the whole idea ahead of the code until 2027-01-01;
+it now says only what is true. This is still the ordered work toward the whole
+idea, written from a read of the code and docs on 2026-12-28.
 The order follows what blocks what: a ROS 2 or DDS bridge is not honest before
 messages can be larger than a packet, and nobody gets a "fast start" that
 begins with compiling Rust.
@@ -509,8 +511,8 @@ begins with compiling Rust.
     accepted command topics when the driver leaves. Encoded video in, no
     transcoding; raw image topics need an encoder node, documented with a
     working launch file. *Done when* a stock simulated robot is driven from a
-    browser with a launch file and no code. Settle the parameter format here
-    and make the landing page's sample match it.
+    browser with a launch file and no code. Settle the parameter format here,
+    and give the landing page a ROS 2 tab.
 35. **Several cameras properly.** Share one bitrate budget between a robot's
     video channels, with a priority per channel (today each controller is
     handed the full profile ceiling), and keep repair rates per channel. In the
@@ -519,7 +521,7 @@ begins with compiling Rust.
     stay live and the prioritised one degrades last.
 36. **Measure camera to screen.** Build the rig in docs/latency-sources.md §0
     and publish method and result for each profile, beside a WireGuard and a
-    TCP tunnel on the same link. *Done when* the lanes picture on the landing
+    TCP tunnel on the same link. *Done when* the buoy pictures on the landing
     page can be replaced or backed by a recording of the real thing.
 37. **An operator side outside the browser** (item 20, Archetype B). A native
     operator client that hands video, sensors and commands to local UDP/RTP, so

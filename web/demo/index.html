@@ -8,8 +8,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
-  <title>Seyd: take your robot's network online</title>
-  <meta name="description" content="Seyd publishes the cameras, data and controls inside your robot over the public internet. Run one program next to your system, list what to share, and connect point to point." />
+  <title>Seyd: drive your robot from anywhere</title>
+  <meta name="description" content="A lightning fast, secure and adaptive point-to-point remote control link over the public internet, for robots, boats and vehicles. Open-source SDKs." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2714%27 fill=%27%2312a37a%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%275%27 fill=%27white%27/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./src/landing.css" />
 </head>
@@ -20,10 +20,10 @@
       <a class="wordmark" href="./"><i></i>Seyd</a>
       <nav aria-label="Main">
         <a href="#live">Live robots</a>
-        <a class="wide" href="#video">Why video</a>
+        <a class="wide" href="#teams">Who it's for</a>
+        <a class="wide" href="#why">How it works</a>
         <a class="wide" href="#start">Ways in</a>
-        <a class="wide" href="#depth">Control</a>
-        <a class="wide" href="#direct">Point to point</a>
+        <a class="wide" href="#help">Get help</a>
         <a class="wide" href="./docs/">Docs</a>
         <a class="wide" href="https://github.com/seyd-io/seyd">GitHub</a>
         <a href="./console/">Sign in</a>
@@ -37,11 +37,12 @@
         <div class="labels"><span id="l-operator">Remote operator</span><span id="l-network">Public internet</span><span id="l-link">Direct, encrypted link</span><span id="l-uplink"></span><span id="l-station"></span><span id="l-machine"></span></div>
       </div>
       <div class="wrap">
-        <h1>Take your robot's network online.</h1>
-        <p class="lead">Seyd publishes the cameras, data and controls inside your machine over the public internet. It connects point to point and treats video as video, so an operator can see, decide and steer in one short loop. Start with one config file. Go as deep as your robot needs.</p>
+        <h1>Drive your robot from anywhere</h1>
+        <p class="lead">A lightning fast, secure and adaptive point-to-point remote control link over the public internet.</p>
+        <p>Open-source SDKs, and help from the people who built them.</p>
         <div class="actions">
-          <a class="button primary" href="./docs/start/quickstart/">Get started</a>
-          <a class="button" href="#live">Drive a live robot</a>
+          <a class="button primary" href="#live">Drive one now</a>
+          <a class="button" href="#help">Talk to us</a>
         </div>
         <div class="places" id="places" role="group" aria-label="Where the robot is in the illustration" hidden>
           <button type="button" aria-pressed="true">Under the sea</button>
@@ -56,79 +57,68 @@
     <section id="live" class="wrap live" aria-labelledby="live-h">
       <div class="head">
         <h2 id="live-h">Drive one now</h2>
-        <p>These robots are online. Open one in your browser, on a computer or a phone. The first to arrive drives, and the rest can watch.</p>
+        <p>Open a robot in your browser, on a computer or a phone. The first to arrive drives, and the rest can watch.</p>
       </div>
       <ul id="robots"><li class="none">Looking for robots…</li></ul>
     </section>
 
-    <section id="video" class="video">
-      <div class="wrap">
-        <div class="head">
-          <h2>Other tunnels move packets. Seyd knows which ones are video.</h2>
-          <p>A VPN or a general relay treats every packet alike. An operator steering by camera needs the newest picture, not every old one. Seyd knows where each frame begins and ends, and which frames the next ones depend on.</p>
-        </div>
-        <div class="lanes">
-          <figure class="lane">
-            <figcaption><strong>VPN or relay over TCP</strong><span class="state" id="s-tunnel">Picture is current</span></figcaption>
-            <canvas id="lane-tunnel" role="img" aria-label="VPN or relay over TCP: a frame loses a piece, and every frame behind it queues up until the piece is sent again. The picture falls behind."></canvas>
-            <p>Delivers everything in order. One lost piece holds up every frame behind it until it has been sent again.</p>
-          </figure>
-          <figure class="lane ours">
-            <figcaption><strong><i></i>Seyd</strong><span class="state" id="s-seyd">Picture is current</span></figcaption>
-            <canvas id="lane-seyd" role="img" aria-label="Seyd: a frame loses a piece, which is rebuilt from spare data that travelled with the frame. The picture stays current."></canvas>
-            <p>Sends spare data with every frame, shown as an outline. A lost piece is rebuilt on arrival and nothing waits.</p>
-          </figure>
-          <p class="other">A VPN over UDP doesn't queue, but it can't repair the frame either, so the picture breaks up instead.</p>
-        </div>
-        <div class="treat">
-          <div><h3>Repaired on arrival</h3><p>Spare data travels with each frame, so many losses are fixed without asking the robot to send again.</p></div>
-          <div><h3>Current, not complete</h3><p>If a frame can't be saved it is skipped, and Seyd asks the camera for a clean one. Delay doesn't pile up.</p></div>
-          <div><h3>Adapted at the camera</h3><p>When the link narrows, Seyd asks for a smaller stream before the queue grows. Nothing is re-encoded on the way.</p></div>
-          <div><h3>Commands stay quick</h3><p>Each command travels on its own, so one lost packet never holds up the next.</p></div>
-        </div>
+    <section id="teams" class="wrap teams">
+      <div class="head">
+        <h2>Built for teams like yours</h2>
+        <p>Your robot works. Now someone has to drive it from somewhere else.</p>
       </div>
+      <dl class="moments">
+        <div><dt>Boats and marine craft</dt><dd>See what the boat sees, from shore. Help the crew, or take the helm.</dd></div>
+        <div><dt>Offshore and subsea</dt><dd>Pilot the ROV from land, not from a berth on the ship.</dd></div>
+        <div><dt>Autonomous vehicles</dt><dd>Step in when the autonomy needs a hand.</dd></div>
+        <div><dt>Inspection</dt><dd>Let the expert look closer without climbing.</dd></div>
+        <div><dt>Science</dt><dd>One at the controls, the whole team watching.</dd></div>
+        <div><dt>Tourism and culture</dt><dd>Let people explore a place they can't reach.</dd></div>
+        <div><dt>Rescue</dt><dd>Keep the operator away from the danger.</dd></div>
+        <div><dt>Defence labs and startups</dt><dd>Show that your vehicle can be driven from anywhere.</dd></div>
+      </dl>
+      <p class="anyone">And the operator can be someone who can't travel, or can't leave home.</p>
     </section>
 
-    <section class="wrap publish">
-      <div class="head">
-        <h2>Publish what your robot already runs</h2>
-        <p>Pick the streams, topics and ports you want to reach. They share one connection, and everything else stays private.</p>
-      </div>
-      <div class="board">
-        <div class="tabs" role="tablist" aria-label="What your robot runs"><button type="button" role="tab" id="tab-camera" aria-controls="map-camera" aria-selected="true">Cameras and UDP</button><button type="button" role="tab" id="tab-ros2" aria-controls="map-ros2" aria-selected="false" tabindex=-1>ROS 2</button><button type="button" role="tab" id="tab-dds" aria-controls="map-dds" aria-selected="false" tabindex=-1>DDS</button></div>
-        <div class="map" role="tabpanel" id="map-camera" aria-labelledby="tab-camera">
-          <div class="side"><h3>On your robot's network</h3><ul><li><code>rtsp://192.168.1.20/main</code><span>Front camera</span></li><li><code>rtsp://192.168.1.21/main</code><span>Rear camera</span></li><li><code>udp://127.0.0.1:5002</code><span>Vehicle state</span></li><li><code>udp://127.0.0.1:5004</code><span>Drive input</span></li></ul></div>
-          <div class="link"><svg class="wires" viewBox="0 0 400 256" preserveAspectRatio="none" aria-hidden="true"><path class="wire" d="M0 32 C70 32 60 128 130 128 H270 C340 128 330 32 400 32"/><path class="pulse out" pathLength="100" d="M0 32 C70 32 60 128 130 128 H270 C340 128 330 32 400 32"/><path class="wire" d="M0 96 C70 96 60 128 130 128 H270 C340 128 330 96 400 96"/><path class="pulse out" pathLength="100" d="M0 96 C70 96 60 128 130 128 H270 C340 128 330 96 400 96"/><path class="wire" d="M0 160 C70 160 60 128 130 128 H270 C340 128 330 160 400 160"/><path class="pulse out" pathLength="100" d="M0 160 C70 160 60 128 130 128 H270 C340 128 330 160 400 160"/><path class="wire" d="M0 224 C70 224 60 128 130 128 H270 C340 128 330 224 400 224"/><path class="pulse in" pathLength="100" d="M0 224 C70 224 60 128 130 128 H270 C340 128 330 224 400 224"/><path class="trunk" d="M130 128 H270"/></svg><p>One direct, <br>encrypted connection</p></div>
-          <div class="side"><h3>In your app, anywhere</h3><ul><li><code>main</code><span>Live video</span></li><li><code>rear</code><span>Live video</span></li><li><code>telemetry</code><span>Messages you receive</span></li><li><code>drive</code><span>Commands you send</span></li></ul></div>
-          <p class="map-note">Point Seyd at a camera stream or a UDP port. Your existing software stays as it is.</p>
+    <section id="why" class="why">
+      <svg class="defs" width="0" height="0" aria-hidden="true"><symbol id="sea" viewBox="0 0 60 40"><path d="M0 17H60V40H0Z"/></symbol><symbol id="buoy" overflow="visible"><path d="M-9 0Q0 3 9 0L8 -7H-8ZM-5 -7L-2 -24H2L5 -7H3L1 -20H-1L-3 -7ZM0 -33L4.5 -25H-4.5Z"/></symbol><symbol id="bow" viewBox="0 0 60 40"><path d="M9 40Q22 33 30 31Q38 33 51 40Z"/></symbol></svg>
+      <div class="wrap">
+        <h2>Why it feels close</h2>
+        <div class="fast">
+          <div><h3>Fast</h3><p>You steer by what is happening now. Old pictures are left out instead of queued, and commands don't wait behind the video.</p></div>
+          <figure>
+            <div class="lane">
+              <p><strong>An ordinary video stream through a VPN</strong></p>
+              <div class="pics" role="img" aria-label="A boat nears a buoy on a narrow link. Every picture is delivered in order, so they queue up. The buoy is close, but the operator still sees it far away."><svg class="pic big" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(36.0 25.0) scale(0.84)"/><use href="#bow"/></svg><div class="pipe"><svg class="pic" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(34.5 24.2) scale(0.70)"/><use href="#bow"/></svg><svg class="pic extra" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(33.0 23.5) scale(0.58)"/><use href="#bow"/></svg><svg class="pic" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(31.5 22.8) scale(0.48)"/><use href="#bow"/></svg><svg class="pic extra" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(30.0 22.0) scale(0.40)"/><use href="#bow"/></svg><svg class="pic" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(28.5 21.2) scale(0.33)"/><use href="#bow"/></svg><svg class="pic extra" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(27.0 20.5) scale(0.27)"/><use href="#bow"/></svg><svg class="pic" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(25.5 19.8) scale(0.23)"/><use href="#bow"/></svg></div><svg class="pic big" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(24.0 19.0) scale(0.19)"/><use href="#bow"/></svg></div>
+              <p class="ends"><span>The boat, now</span><span class="late">The operator sees an old picture</span></p>
+            </div>
+            <div class="lane ours">
+              <p><strong>Seyd</strong></p>
+              <div class="pics" role="img" aria-label="The same boat and link with Seyd. Some pictures are left out instead of queued, and the operator sees the buoy almost as close as it is."><svg class="pic big" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(36.0 25.0) scale(0.84)"/><use href="#bow"/></svg><div class="pipe"><svg class="pic left-out" viewBox="0 0 60 40"></svg><svg class="pic extra" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(35.4 24.7) scale(0.78)"/><use href="#bow"/></svg><svg class="pic" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(35.1 24.6) scale(0.75)"/><use href="#bow"/></svg><svg class="pic left-out extra" viewBox="0 0 60 40"></svg><svg class="pic" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(34.5 24.2) scale(0.70)"/><use href="#bow"/></svg><svg class="pic left-out extra" viewBox="0 0 60 40"></svg><svg class="pic" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(34.2 24.1) scale(0.67)"/><use href="#bow"/></svg></div><svg class="pic big" viewBox="0 0 60 40"><use href="#sea"/><use href="#buoy" transform="translate(33.8 23.9) scale(0.63)"/><use href="#bow"/></svg></div>
+              <p class="ends"><span>The boat, now</span><span class="current">The operator sees a recent one</span></p>
+            </div>
+            <figcaption>A boat nears a buoy on a link too narrow for all its video. An illustration, not a measurement.</figcaption>
+          </figure>
         </div>
-        <div class="map" role="tabpanel" id="map-ros2" aria-labelledby="tab-ros2" hidden>
-          <div class="side"><h3>On your robot's network</h3><ul><li><code>/camera/h264</code><span>Encoded video</span></li><li><code>/odom</code><span>nav_msgs/Odometry</span></li><li><code>/battery_state</code><span>sensor_msgs/BatteryState</span></li><li><code>/cmd_vel</code><span>geometry_msgs/Twist</span></li></ul></div>
-          <div class="link"><svg class="wires" viewBox="0 0 400 256" preserveAspectRatio="none" aria-hidden="true"><path class="wire" d="M0 32 C70 32 60 128 130 128 H270 C340 128 330 32 400 32"/><path class="wire" d="M0 96 C70 96 60 128 130 128 H270 C340 128 330 96 400 96"/><path class="wire" d="M0 160 C70 160 60 128 130 128 H270 C340 128 330 160 400 160"/><path class="wire" d="M0 224 C70 224 60 128 130 128 H270 C340 128 330 224 400 224"/><path class="trunk" d="M130 128 H270"/></svg><p>One direct, <br>encrypted connection</p></div>
-          <div class="side"><h3>In your app, anywhere</h3><ul><li><code>camera</code><span>Live video</span></li><li><code>odom</code><span>Messages you receive</span></li><li><code>battery_state</code><span>Messages you receive</span></li><li><code>cmd_vel</code><span>Commands you send</span></li></ul></div>
-          <p class="map-note">Pick topics by name. Video gets its own path, and everything else in the graph stays on the robot.</p>
-        </div>
-        <div class="map" role="tabpanel" id="map-dds" aria-labelledby="tab-dds" hidden>
-          <div class="side"><h3>On your robot's network</h3><ul><li><code>rtsp://10.0.0.8/main</code><span>Mast camera</span></li><li><code>VehicleState</code><span>Topic</span></li><li><code>Position</code><span>Topic</span></li><li><code>ManualControl</code><span>Topic</span></li></ul></div>
-          <div class="link"><svg class="wires" viewBox="0 0 400 256" preserveAspectRatio="none" aria-hidden="true"><path class="wire" d="M0 32 C70 32 60 128 130 128 H270 C340 128 330 32 400 32"/><path class="wire" d="M0 96 C70 96 60 128 130 128 H270 C340 128 330 96 400 96"/><path class="wire" d="M0 160 C70 160 60 128 130 128 H270 C340 128 330 160 400 160"/><path class="wire" d="M0 224 C70 224 60 128 130 128 H270 C340 128 330 224 400 224"/><path class="trunk" d="M130 128 H270"/></svg><p>One direct, <br>encrypted connection</p></div>
-          <div class="side"><h3>In your app, anywhere</h3><ul><li><code>mast</code><span>Live video</span></li><li><code>VehicleState</code><span>Samples you receive</span></li><li><code>Position</code><span>Samples you receive</span></li><li><code>ManualControl</code><span>Samples you send</span></li></ul></div>
-          <p class="map-note">Carry the real-time topics you pick across the internet, with video on its own path instead of as one more topic.</p>
+        <div class="promises">
+          <div><h3>Secure</h3><p>A direct connection is encrypted all the way. The robot checks every pass itself, and refuses anyone without one.</p></div>
+          <div><h3>Adaptive</h3><p>When the link narrows, Seyd asks the camera for less. You choose between quick and sharp, even while driving.</p></div>
+          <div><h3>Point to point</h3><p>The data goes straight between robot and operator. Where a network blocks that, a relay can step in, and you are told.</p></div>
         </div>
       </div>
     </section>
 
     <section id="start" class="wrap start">
       <div class="head">
-        <h2>Fits the robot you already have</h2>
-        <p>Start with a config file, or build Seyd into your own program. Every option runs the same core, so you can change your mind later without touching the operator's side.</p>
+        <h2>Fits the robot you have</h2>
+        <p>List the cameras, data and controls you want to reach. Everything else on the robot stays private.</p>
       </div>
-        <h3>On the robot</h3>
-        <div class="tabs" role="tablist" aria-label="Ways to add Seyd to a robot"><button type="button" role="tab" id="tab-daemon" aria-controls="way-daemon" aria-selected="true">Config file</button><button type="button" role="tab" id="tab-python" aria-controls="way-python" aria-selected="false" tabindex=-1>Python</button><button type="button" role="tab" id="tab-c" aria-controls="way-c" aria-selected="false" tabindex=-1>C and C++</button><button type="button" role="tab" id="tab-rust" aria-controls="way-rust" aria-selected="false" tabindex=-1>Rust</button><button type="button" role="tab" id="tab-ros" aria-controls="way-ros" aria-selected="false" tabindex=-1>ROS 2</button></div>
+        <div class="tabs" role="tablist" aria-label="Ways to add Seyd"><button type="button" role="tab" id="tab-daemon" aria-controls="way-daemon" aria-selected="true">Config file</button><button type="button" role="tab" id="tab-python" aria-controls="way-python" aria-selected="false" tabindex="-1">Python</button><button type="button" role="tab" id="tab-c" aria-controls="way-c" aria-selected="false" tabindex="-1">C and C++</button><button type="button" role="tab" id="tab-rust" aria-controls="way-rust" aria-selected="false" tabindex="-1">Rust</button><button type="button" role="tab" id="tab-player" aria-controls="way-player" aria-selected="false" tabindex="-1">Operator's page</button></div>
         <div class="way" role="tabpanel" id="way-daemon" aria-labelledby="tab-daemon">
-          <div><h4>No code at all</h4><p>For a robot whose camera already has a network stream. Seyd runs beside your software, whatever language it is written in, and talks to it over local UDP.</p><p><a href="./docs/robot/daemon/">Set up with a config file</a></p></div>
+          <div><h3>No code at all</h3><p>For a camera with a network stream. Seyd runs beside your software and talks to it through local ports.</p><p><a href="./docs/robot/daemon/">Set up with a config file</a></p></div>
           <figure><figcaption>seydd.toml</figcaption><pre tabindex="0"><code>[agent]
 robot_id   = "my-robot"
-signal_url = "wss://signal.seyd.io/ws"
+signal_url = "wss://seyd-signal-flj7s44j4a-ew.a.run.app/ws"
 
 [[channel]]
 kind  = "video"
@@ -146,10 +136,10 @@ name   = "drive"
 output = "udp://127.0.0.1:5004"</code></pre></figure>
         </div>
         <div class="way" role="tabpanel" id="way-python" aria-labelledby="tab-python" hidden>
-          <div><h4>Inside your Python program</h4><p>For a program that already holds the encoded video, such as a GStreamer pipeline or a research stack. Push frames in, get commands out.</p><p><a href="./docs/robot/python/">Build a robot in Python</a></p></div>
+          <div><h3>Inside your Python program</h3><p>For a program that already has the video. Push pictures in, get commands out.</p><p><a href="./docs/robot/python/">Build a robot in Python</a></p></div>
           <figure><figcaption>robot.py</figcaption><pre tabindex="0"><code>from seyd import Agent, ChannelKind
 
-with Agent("my-robot", "wss://signal.seyd.io/ws") as agent:
+with Agent("my-robot", "wss://seyd-signal-flj7s44j4a-ew.a.run.app/ws") as agent:
     video = agent.add_channel(ChannelKind.VIDEO, "main", fps=25)
     agent.add_channel(ChannelKind.COMMAND, "drive")
 
@@ -162,9 +152,9 @@ with Agent("my-robot", "wss://signal.seyd.io/ws") as agent:
                          capture_ts_us=f.time_us)</code></pre></figure>
         </div>
         <div class="way" role="tabpanel" id="way-c" aria-labelledby="tab-c" hidden>
-          <div><h4>Compiled into your own software</h4><p>For embedded software in C, C++, Go or any language that can call C. One header, one library, and no waiting calls in your video path.</p><p><a href="./docs/robot/c/">Build a robot in C</a></p></div>
+          <div><h3>Compiled into your own software</h3><p>For any language that can call C. One header and one library.</p><p><a href="./docs/robot/c/">Build a robot in C</a></p></div>
           <figure><figcaption>robot.c</figcaption><pre tabindex="0"><code>seyd_config cfg = {.robot_id = "my-robot",
-                   .signal_url = "wss://signal.seyd.io/ws",
+                   .signal_url = "wss://seyd-signal-flj7s44j4a-ew.a.run.app/ws",
                    .credential_path = "./robot.key",
                    .ipv6 = true, .port_mapping = true};
 seyd_callbacks on = {.on_command = drive,
@@ -179,7 +169,7 @@ seyd_agent_start(agent);
 seyd_push_frame(agent, video, data, len, keyframe, capture_us);</code></pre></figure>
         </div>
         <div class="way" role="tabpanel" id="way-rust" aria-labelledby="tab-rust" hidden>
-          <div><h4>The core itself</h4><p>For a robot program in Rust. You use the same library that the config-file version and the other SDKs are built on.</p><p><a href="./docs/robot/rust/">Build a robot in Rust</a></p></div>
+          <div><h3>The core itself</h3><p>The library that the config-file version and the other SDKs are built on.</p><p><a href="./docs/robot/rust/">Build a robot in Rust</a></p></div>
           <figure><figcaption>main.rs</figcaption><pre tabindex="0"><code>let (agent, mut events) = Agent::start(cfg).await?;
 
 agent.push_video(1, VideoFrame { data, keyframe, capture_ts_us });
@@ -192,27 +182,10 @@ while let Some(event) = events.recv().await {
     }
 }</code></pre></figure>
         </div>
-        <div class="way" role="tabpanel" id="way-ros" aria-labelledby="tab-ros" hidden>
-          <div><h4>A node in your graph</h4><p>For a ROS 2 robot. Name the topics to publish and the ones an operator may write to. Seyd subscribes like any other node.</p><p><a href="./docs/start/form-factor/">Compare the options</a></p></div>
-          <figure><figcaption>Topics, as the node will read them</figcaption><pre tabindex="0"><code>robot_id: my-robot
-
-video:
-  main: /camera/h264
-
-publish:
-  - /odom
-  - /battery_state
-
-accept:
-  - /cmd_vel</code></pre></figure>
-        </div>
-
-        <h3>In your app</h3>
-        <div class="tabs" role="tablist" aria-label="Ways to add Seyd to an app"><button type="button" role="tab" id="tab-player" aria-controls="way-player" aria-selected="true">Ready-made player</button><button type="button" role="tab" id="tab-own" aria-controls="way-own" aria-selected="false" tabindex=-1>Your own interface</button></div>
-        <div class="way" role="tabpanel" id="way-player" aria-labelledby="tab-player">
-          <div><h4>One element in your page</h4><p>Works in plain HTML, React, Vue or Svelte. It connects, plays the video, and tells the operator what to fix if the network says no.</p><p><a href="./docs/pilot/web-components/">Use the player</a></p></div>
+        <div class="way" role="tabpanel" id="way-player" aria-labelledby="tab-player" hidden>
+          <div><h3>One element in your page</h3><p>It connects, plays the video, and says what to change if the network blocks the way.</p><p><a href="./docs/pilot/web-components/">Use the player</a></p></div>
           <figure><figcaption>Your web app</figcaption><pre tabindex="0"><code>&lt;seyd-video id="robot" robot-id="my-robot"
-  signal-url="wss://signal.seyd.io/ws"&gt;&lt;/seyd-video&gt;
+  signal-url="wss://seyd-signal-flj7s44j4a-ew.a.run.app/ws"&gt;&lt;/seyd-video&gt;
 
 &lt;script type="module"&gt;
   import '@seyd/web';
@@ -222,100 +195,55 @@ accept:
   });
 &lt;/script&gt;</code></pre></figure>
         </div>
-        <div class="way" role="tabpanel" id="way-own" aria-labelledby="tab-own" hidden>
-          <div><h4>Every frame and number, in your hands</h4><p>For a control room with its own look. Draw the frames yourself, react to link quality, and bring your own joystick.</p><p><a href="./docs/pilot/session-api/">Build your own interface</a></p></div>
-          <figure><figcaption>operator.ts</figcaption><pre tabindex="0"><code>import { SeydSession } from '@seyd/core';
-
-const session = new SeydSession({ signalUrl, token, emitFrames: true });
-
-session.on('frame', ({ frame }) =&gt; { draw(frame); frame.close(); });
-session.on('link', ({ state, rttMs }) =&gt; showLink(state, rttMs));
-session.on('sensor', ({ channel, data }) =&gt; show(channel.name, data));
-
-await session.connect('my-robot');</code></pre></figure>
-        </div>
-
-        <h3>Or hand it to your coding agent</h3>
-        <div class="agent">
-          <blockquote>I have a warehouse rover with a camera that publishes RTSP. We drive it over Wi-Fi today. I want to drive it from the office across town. Integrate it with Seyd.</blockquote>
-          <p>The Seyd skill reads your code, asks about what it can't see, picks the right option and writes the plan before it builds. <a href="./docs/start/agent-skill/">Get the skill</a></p>
+        <div class="beside">
+          <div><h3>On the operator's side</h3><p>Built on WebRTC, so it runs in the browser your operator already has, phones included. Use our player, or <a href="./docs/pilot/session-api/">build your own interface</a>.</p></div>
+          <div><h3>On ROS 2</h3><p>A small node of your own hands Seyd the topics you choose. <a href="./docs/start/form-factor/">Compare the ways in</a></p></div>
+          <div><h3>With a coding agent</h3><p>Give it our skill. It reads your code and writes a plan before it builds. <a href="./docs/start/agent-skill/">Get the skill</a></p></div>
         </div>
     </section>
 
-    <section id="depth" class="wrap depth">
-      <div class="head">
-        <h2>Simple on day one. Every control when you need it.</h2>
-        <p>The defaults handle routers, repair and bitrate for you. When the job gets harder, you take over one part at a time.</p>
-      </div>
-      <!-- The numbers are the constants in packages/seyd-qos/src/lib.rs; change them together. -->
-      <div class="qos">
-        <h3>Choose what matters most, even while driving</h3>
-        <div class="scroll" tabindex="0" role="region" aria-label="The three quality profiles">
-        <table>
-          <thead><tr><td></td><th scope="col"><code>latency</code>Quick reactions</th><th scope="col"><code>balanced</code>Everyday driving</th><th scope="col"><code>quality</code>Close inspection</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">Video bitrate, at most</th><td>1.5 Mbps</td><td>3 Mbps</td><td>6 Mbps</td></tr>
-            <tr><th scope="row">Time held to keep motion smooth</th><td>50 ms</td><td>100 ms</td><td>150 ms</td></tr>
-            <tr><th scope="row">Spare data on a clean link</th><td>25 %</td><td>15 %</td><td>8 %</td></tr>
-            <tr><th scope="row">When a frame can't be repaired</th><td>Keep moving</td><td>Keep moving</td><td>Hold until it's clean</td></tr>
-          </tbody>
-        </table>
-        </div>
-        <p>These are ceilings. Every second Seyd measures the link, then adds spare data when it loses packets and asks for less video when it fills up.</p>
-      </div>
-      <ul class="steps">
-        <li>
-          <div><h3>Let the link steer your encoder</h3><p>Seyd tells your encoder how much the link can carry right now, and asks for a fresh frame only when an operator needs one. You decide how to meet it.</p></div>
-          <figure><figcaption>Message to your encoder</figcaption><pre tabindex="0"><code>{"type": "video-config", "maxBitrateKbps": 2250,
- "maxGopMs": 10000, "reason": "abr-down"}</code></pre></figure>
-        </li>
-        <li>
-          <div><h3>Switch streams without reconnecting</h3><p>Many cameras encode a large and a small picture at once. Seyd forwards the one that fits and changes over on a clean frame.</p></div>
-          <figure><figcaption>seydd.toml</figcaption><pre tabindex="0"><code>[[channel.layer]]
-name  = "low"
-input = "rtsp://192.168.1.20/sub"
-
-[[channel.layer]]
-name  = "high"
-input = "rtsp://192.168.1.20/main"
-activate_above_kbps = 1800</code></pre></figure>
-        </li>
-        <li>
-          <div><h3>Make it part of your product</h3><p>Your backend decides which of your users may drive or watch, and gives each one a short-lived pass. One person drives, others watch, and every pass is logged.</p></div>
-          <figure><figcaption>From your backend</figcaption><pre tabindex="0"><code>POST /api/v1/session-tokens
-Authorization: Bearer seyd_live_…
-
-{"robot_id": "my-robot", "scope": "observe", "for": "user-42"}</code></pre></figure>
-        </li>
-        <li>
-          <div><h3>Grow the fleet, or bring it in-house</h3><p>Register each robot once with a one-time token. Direct sessions put no video load on a central server, and you can run the Seyd cloud on your own servers under a commercial licence.</p></div>
-          <figure><figcaption>On a new robot</figcaption><pre tabindex="0"><code>SEYD_ENROLMENT_TOKEN=seyd_enr_… \
-  seydd --config seydd.toml</code></pre></figure>
-        </li>
+    <section id="grow" class="wrap grow">
+      <h2>Starts simple, grows with you</h2>
+      <ul>
+        <li><h3>Your picture, your trade-offs</h3><p>Pick a quality setting, or let the link steer your own encoder.</p><a href="./docs/robot/publisher-contract/">Control the video</a></li>
+        <li><h3>Even quicker reactions</h3><p>Switch to our own transport and trade smoothness for reaction time.</p><a href="./docs/networking/reachability/#webrtc">Choose a transport</a></li>
+        <li><h3>Your login, your fleet</h3><p>Your own system decides who may drive and who may watch.</p><a href="./docs/cloud/access/">Manage access</a></li>
+        <li><h3>Your own servers</h3><p>Run our service on them, under a commercial licence.</p><a href="./docs/cloud/self-hosting/">Host it yourself</a></li>
       </ul>
     </section>
 
-    <section id="direct" class="band">
-      <div class="wrap">
-        <div class="head">
-          <h2>Point to point is what makes it work</h2>
-          <p>The Seyd cloud introduces your robot and your app, checks permission, and steps aside. The data goes straight between them.</p>
+    <section id="help" class="band">
+      <div class="wrap help">
+        <div>
+          <h2>You build the robot. We solve the link.</h2>
+          <p>We help small teams get remote control running on their own machine: the camera, the network, and what the robot does when contact is lost. You keep the code.</p>
+          <a class="button primary" href="https://github.com/seyd-io/seyd/issues/new">Talk to us on GitHub</a>
+          <p class="small">Issues there are public. Leave out anything confidential.</p>
         </div>
-        <div class="reasons">
-          <div><h3>Secure</h3><p>Every connection needs a short-lived pass for that robot. A direct session is encrypted from the robot to your app, so your video and data never reach our servers.</p></div>
-          <div><h3>Affordable</h3><p>Streaming through a media server means paying for every gigabyte. On a direct session there is no server in the middle to pay for.</p></div>
-          <div><h3>Responsive</h3><p>Data takes the shortest route available, instead of a detour through a data centre. That shortens both halves of the loop: the picture out and the command back.</p></div>
-        </div>
-        <p class="aside">Some networks block direct connections. Seyd tells you what to change, and a relay can carry the session in the meantime. Relayed sessions pass through our servers and are always marked.</p>
+        <dl>
+          <div><dt>Start with a talk</dt><dd>Tell us about the machine and where it has to work.</dd></div>
+          <div><dt>“We have a demo”</dt><dd>It works on your network. Next month it has to work over 5G, in front of people. We get it ready with you.</dd></div>
+          <div><dt>Stay with us</dt><dd>Ongoing help as your robots and their work grow.</dd></div>
+        </dl>
       </div>
     </section>
 
-    <section class="wrap close">
+    <section id="questions" class="wrap questions">
+      <h2>Questions an engineer asks</h2>
       <div>
-        <h2>Put your first robot online</h2>
+        <details><summary>What does my operator install?</summary><p>Nothing. A browser is enough.</p></details>
+        <details><summary>Can't I just use a VPN?</summary><p>For a test, yes. But it does not look after the video, and unless you lock it down, it opens your robot's network to everyone who drives.</p></details>
+        <details><summary>What happens when the link drops?</summary><p>The robot is told after a time you choose, and your program decides: stop, hover or go home. The operator's page reconnects by itself. A machine that can hurt someone still needs its own emergency stop. <a href="./docs/robot/messages/#when-the-messages-stop">Set the time limit</a></p></details>
+        <details><summary>What runs where, and what is open?</summary><p>What runs on the robot and in the browser is open source, Apache 2.0. The service that introduces them is not. We host it, or you do under a licence.</p></details>
       </div>
-      <div><p>Seyd is in early access and still growing into parts of this page. The docs show what runs today.</p>
-      <a class="button primary" href="./docs/start/quickstart/">Start with the quickstart</a></div>
+    </section>
+
+    <section class="band close">
+      <div class="wrap">
+        <h2>Tell us about your robot.</h2>
+        <div class="actions"><a class="button primary" href="https://github.com/seyd-io/seyd/issues/new">Talk to us on GitHub</a><a class="button" href="./docs/start/quickstart/">Start with the quickstart</a></div>
+        <p>Seyd is in early access. The docs show what runs today.</p>
+      </div>
     </section>
   </main>
 

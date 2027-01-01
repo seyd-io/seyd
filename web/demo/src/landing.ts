@@ -1,10 +1,9 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
-// Landing page: the hero scene, the two video lanes, the tabs
+// Landing page: the hero scene, the tabs
 // and the list of robots anyone may drive now. The text is
 // complete without any of them. Old links of the form /?robot=<id> are forwarded to the pilot page.
 import { mountThemeSwitch } from '@seyd/theme';
-import { mountVideoLanes } from './video-lanes';
 
 const params = new URLSearchParams(location.search);
 if (params.get('robot')) location.replace(`./pilot/${location.search}`);
@@ -12,10 +11,6 @@ if (params.get('robot')) location.replace(`./pilot/${location.search}`);
 mountThemeSwitch(document.getElementById('theme-switch')!);
 
 const el = (id: string): HTMLElement => document.getElementById(id)!;
-mountVideoLanes(
-  { canvas: el('lane-tunnel') as HTMLCanvasElement, state: el('s-tunnel') },
-  { canvas: el('lane-seyd') as HTMLCanvasElement, state: el('s-seyd') },
-);
 // Three.js is most of the page's weight, so it loads after the text is up.
 // Without WebGL the hero is its text on the dark ground, without the buttons for its places.
 void import('./loop-scene')
