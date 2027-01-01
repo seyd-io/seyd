@@ -5,6 +5,8 @@ WebRTC where QUIC does not connect, and either one on request. Steps 1 to 4 are
 built. A flight with a real drone over each, in the week of 2027-01-04, decides
 whether the order stays.
 **Amended 2026-12-31:** a robot can ask for WebRTC first (at the end).
+**Direction 2027-01-01:** WebRTC is to become the standard, and QUIC the expert
+setting (at the end). Not built yet.
 
 ## Context
 
@@ -219,3 +221,30 @@ phones should not cost each of them that wait.
   a list of browsers in the SDK would be out of date as soon as one of them is fixed.
 - **A pilot that sets `transport` is not affected**, so the comparison flights are not.
 - Rust and `seydd.toml`; C and Python take the default until PLAN.md item 33.
+
+## Direction, 2027-01-01: WebRTC becomes the standard
+
+The owner's position: the people we build for make robots and are not specialists in
+streaming. WebRTC runs in every current browser without anything to set up, and that
+is what they need first. Our own transport is for those who want to tune the delay
+lower than WebRTC goes. So the order turns: **WebRTC, then QUIC, then the relay**,
+for every robot, and `transport = quic` remains for the expert.
+
+**The measurements above support it.** With the settings a newcomer gets, WebRTC was
+quicker than ours in seven of eight rows, because our `balanced` profile holds each
+picture 100 ms. Without the hold, ours was the quickest in every row, by 4 to 41 ms
+at 20 and 80 ms round trip, and it froze less than WebRTC when loss was scattered. That is the
+expert's case, and it has to be described with its price: uneven motion.
+
+Before the order is turned for everyone:
+
+- **Several cameras over WebRTC.** Today only the first is sent. Until that is built,
+  a robot with more than one video channel keeps QUIC first.
+- **A session through TURN is shown as relayed.**
+- **Safari and Firefox are tested.** Only Chrome has been, on a computer and an
+  iPhone.
+- **What happens without our frame header**: the page has no delay figure of ours, and
+  the HUD and guides must say what it shows instead.
+
+The drone flight in the week of 2027-01-04 no longer decides which comes first. It
+tells whether the expert setting is worth recommending.
