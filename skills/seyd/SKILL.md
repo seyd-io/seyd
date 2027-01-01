@@ -36,7 +36,7 @@ mentioned" is not.
 | 4. Sensor channels | Robot-to-pilot messages: telemetry, state, anything small and frequent | same as 2 |
 | 5. Command channels and safety | Pilot-to-robot messages, who may send them, and what the robot does when the driver vanishes | same as 2, plus the safety rules below |
 | 6. Enrolment and access | The robot's key, the one-time enrolment token, who may observe or drive, how a pilot gets a session token | `references/access.md` |
-| 7. The pilot page | `<seyd-video>` dropped into a page, or a UI of the user's own on `SeydSession` | `references/pilot.md` |
+| 7. The operator's side | `<seyd-video>` dropped into a page, a UI of the user's own on `SeydSession`, or `seydd pilot` beside software they already drive with | `references/pilot.md`, `references/operator-daemon.md` |
 | 8. The network | Whether an inbound UDP packet can reach the robot's QUIC port, and what to change if not | `references/networking.md` |
 | 9. Verification | The ladder of checks from "the camera URL works" to "a pilot drove it through loss" | `references/verification.md` |
 
@@ -55,7 +55,8 @@ interview answers itself. Search for:
 - **Existing control and telemetry paths**: UDP sockets, ROS topics, MQTT,
   WebSockets, a JSON schema for commands or state. These become command and
   sensor channels, usually without changing their shape.
-- **Operator side**: an existing web app and its framework, or none.
+- **Operator side**: an existing web app and its framework, a desktop program
+  (ground station, control room, joystick script) and what it listens to, or none.
 - **Seyd already present**: a `seydd.toml`, `import seyd`, `#include "seyd.h"`,
   `@seyd/web` in a `package.json`. Then this is a change, not a first
   integration; read `references/verification.md` first.
@@ -134,8 +135,9 @@ of `references/interview.md`.
    session end, and the stale-command rule.
 6. **Enrolment and access**: org, enrolment token, the credential file and
    its backup, grants, how the pilot gets a session token.
-7. **Pilot page**: `<seyd-video>` or `SeydSession`, the controls, the token
-   fetch, the HUD and the guidance box.
+7. **Operator's side**: `<seyd-video>` or `SeydSession`, the controls, the token
+   fetch, the HUD and the guidance box; or `seydd pilot`, its ports, its API key
+   and who shows the operator that a session is relayed.
 8. **Network**: the expected candidates for this network, the forward or
    pinhole to make, whether the relay is allowed.
 9. **Verification**: the steps from `references/verification.md` that apply,

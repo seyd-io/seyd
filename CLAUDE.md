@@ -43,7 +43,8 @@ the plan; follow it.
   session and say why; the pilot does not reconnect by itself after that), 0016 (a pilot that loses its
   connection comes back by itself, in its own place), 0017 (two-way sound over WebRTC; proposed, not built), 0018 (a channel can have a
   deadline: the receiving end is told when it goes silent and when it is back, and the daemon can
-  send the robot its stop message). Add one for every
+  send the robot its stop message), 0019 (an operator side without a browser: `seyd_core::Pilot`,
+  and `seydd pilot`, which puts a robot's channels on the operator's own network). Add one for every
   decision of that weight; never change a wire format or public API without one.
 - **SPEC.md** — product specification: vision, use cases, architecture,
   the no-transcoding principle, latency reality, technology choices. Written
@@ -166,7 +167,7 @@ real example files, so the rule is mechanical:
   It is served verbatim at `/docs/skill/` and explained on
   `web/docs/src/content/docs/start/agent-skill.mdx`. When you add or change a
   C function or callback, a Python `Agent` method or handler, a `<seyd-video>`
-  attribute, a `SeydSession` event or failure reason, an `AgentEvent`
+  attribute, a `SeydSession` event or failure reason, an `AgentEvent` or `PilotEvent`
   variant, a publisher-control message, a failure class, a `seydd.toml` key,
   a QoS number, an example file or a docs page, say in the skill what an
   integrator does with it, in the same commit. `tools/docs/gen-skill.py`
@@ -201,9 +202,9 @@ seyd/
 │   ├── seyd-nat/              # STUN, NAT classification, PCP/NAT-PMP/UPnP, candidates, NatReport
 │   ├── seyd-transport/        # quinn: WebTransport (h3) + native QUIC (seyd/2); block sender; the relay; WebRTC over str0m (ADR 0014)
 │   ├── seyd-signal-client/    # WS client to the cloud, signal v2, Ed25519 robot auth
-│   ├── seyd-core/             # Agent (lifecycle) + engine: channels, sessions, events
+│   ├── seyd-core/             # Agent (lifecycle) + engine: channels, sessions, events; pilot/ = the operator's side as a library (ADR 0019)
 │   ├── seyd-ffi/              # C ABI (cdylib/staticlib) → sdks/c/include/seyd.h
-│   └── seydd/                 # daemon: TOML config, RTP/RTSP/UDP inputs
+│   └── seydd/                 # daemon: TOML config, RTP/RTSP/UDP inputs; `seydd pilot` = the operator's side (ADR 0019)
 ├── sdks/                      # thin wrappers — NO protocol logic here, ever
 │   ├── c/       # generated seyd.h, Makefile, abi-smoke + sensor-robot examples
 │   ├── python/  # cffi ABI mode over libseyd; cpp/ and ros2/ not built yet
@@ -215,6 +216,7 @@ seyd/
 ├── docs/                      # ADRs (docs/adr/), protocol contracts (docs/protocol/), the hand-written docs the site imports
 ├── .github/                   # CI (the verification set below), Dependabot, issue templates
 ├── examples/demo-robot/       # the Hikvision PTZ demo as a customer program
+├── examples/operator/         # operator.toml for `seydd pilot`, parsed by seydd's tests
 ├── examples/messages-robot/   # a seydd.toml with every kind of message channel (ADR 0013), parsed by seydd's tests, and robot.py, the program behind its TCP channels; the same robot on the SDKs is sdks/python/examples/messages_robot.py and sdks/c/examples/messages-robot.c
 ├── examples/tello-robot/      # the Tello drone demo: tello.py (protocol), h264rtp.py (Annex B → RTP), bridge.py, fake_tello.py; host/ = the same robot as a native Rust host of seyd-core (workspace member)
 ├── examples/sim-drone/        # a simulated drone over a simulated coast, drawn on the GPU and encoded here: a public demo without hardware (README.md); a crate outside the workspace, on seyd-core; run.sh start/stop/status keeps it running

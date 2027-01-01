@@ -1,7 +1,8 @@
 // Copyright 2026 Anton Gravestam
 // SPDX-License-Identifier: Apache-2.0
 //! Seyd transport: QUIC on quinn, serving WebTransport (ALPN `h3`) to browser
-//! pilots. See `docs/adr/0002-quinn.md`.
+//! pilots and bare QUIC (ALPN `seyd/2`, `native`) to programs, which open such
+//! sessions with a [`Dialer`]. See `docs/adr/0002-quinn.md`.
 //!
 //! What this crate owns: sockets it is *handed* (never binds its own — STUN and
 //! hole-punch probes go out of the same socket QUIC uses), certificates pinned
@@ -23,6 +24,7 @@
 
 pub mod cert;
 mod endpoint;
+mod native;
 mod prober;
 pub mod relay;
 pub mod rtc;
@@ -32,6 +34,7 @@ mod webtransport;
 
 pub use cert::Cert;
 pub use endpoint::{Congestion, Endpoint, TransportConfig};
+pub use native::{only_browsers, Dialer};
 pub use prober::Prober;
 pub use session as control;
 pub use session::{ControlReader, ControlWriter, PathStats, SendError, Session, SessionKind};

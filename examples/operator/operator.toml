@@ -1,0 +1,39 @@
+# Copyright 2026 Anton Gravestam
+# SPDX-License-Identifier: Apache-2.0
+#
+# The operator's side without a browser: `seydd pilot` puts a robot's channels
+# on this network, and takes commands for it from the programs you already run.
+#
+#   seydd pilot --config operator.toml
+#   ffplay -protocol_whitelist file,udp,rtp -fflags nobuffer -flags low_delay camera.sdp
+#
+# The names are the robot's channel names. This one fits ./sim-robot.sh and any
+# seydd.toml with the same names.
+
+[operator]
+robot_id = "my-robot"
+signal_url = "wss://signal.example.com/ws"
+# A robot that is not open to the public needs an API key with the
+# session.create scope (or SEYD_API_KEY in the environment):
+# api_key_file = "/etc/seyd/api.key"
+
+# Video leaves as RTP, as the robot's camera encoded it.
+[[channel]]
+name = "main"
+output = "rtp://127.0.0.1:5600"
+sdp = "camera.sdp"
+
+# Each message of a sensor channel is one UDP datagram.
+[[channel]]
+name = "counter"
+output = "udp://127.0.0.1:5602"
+
+# Each datagram sent here is one command. Whoever can reach this port can drive
+# the robot, so it listens on this machine only.
+[[channel]]
+name = "drive"
+input = "udp://127.0.0.1:5610"
+
+# Connected, lost, relayed, silent: one JSON object per datagram.
+[status]
+udp = "127.0.0.1:5699"

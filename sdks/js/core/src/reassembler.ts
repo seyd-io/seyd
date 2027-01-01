@@ -143,7 +143,8 @@ export class Reassembler {
     const slot = isParity ? h.chunkIdx - h.n : h.chunkIdx;
     const target = isParity ? b.parity : b.data;
     if (slot >= target.length || target[slot]) { this.counters.chunksDup++; return; }
-    if (h.chunkIdx === 0 && h.blockIdx === 0 && (h.flags2 & FLAG2_FRAME_META)) b.hasMeta = true;
+    // Any chunk of the block says so: chunk 0 may be the one that was lost.
+    if (h.blockIdx === 0 && (h.flags2 & FLAG2_FRAME_META)) b.hasMeta = true;
 
     // Parity was computed over zero-padded chunks, so the short final data
     // chunk is re-padded before it can take part in recovery. Always copy —

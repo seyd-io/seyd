@@ -52,7 +52,7 @@ impl Output {
             Output::Udp { sock, addr } => match sock.send_to(&command, addr) {
                 Ok(_) => true,
                 Err(e) => {
-                    tracing::warn!(%addr, bytes = command.len(), error = %e, "command output failed");
+                    tracing::warn!(%addr, bytes = command.len(), error = %e, "message output failed");
                     false
                 }
             },
@@ -87,7 +87,7 @@ async fn run(
                     Ok(Ok(s)) => return s,
                     _ => {
                         if !std::mem::replace(&mut said, true) {
-                            tracing::warn!(%addr, "command output: nobody listens; trying again until somebody does");
+                            tracing::warn!(%addr, "message output: nobody listens; trying again until somebody does");
                         }
                         tokio::time::sleep(RECONNECT).await;
                     }
@@ -106,7 +106,7 @@ async fn run(
                 }
             }
         };
-        tracing::info!(%addr, "command output connected");
+        tracing::info!(%addr, "message output connected");
         let _ = stream.set_nodelay(true);
         let (mut from, mut to) = stream.into_split();
         let mut ignored = [0u8; 256];
@@ -135,7 +135,7 @@ async fn run(
         if dropped > 0 {
             lost(dropped);
         }
-        tracing::warn!(%addr, dropped, "command output closed");
+        tracing::warn!(%addr, dropped, "message output closed");
     }
 }
 

@@ -328,7 +328,7 @@ path MTU is planned work).
 
 Two ALPNs share one socket and one wire format: `h3` for browser WebTransport
 (CONNECT to `/seyd`, cert pinned via `serverCertificateHashes`) and the native
-`seyd/2` for non-browser peers (planned: headless pilot agent, agent↔agent),
+`seyd/2` for non-browser peers (the operator side of ADR 0019; agent↔agent is planned),
 which skips HTTP/3 framing and enables direction-agnostic connection setup.
 
 **Wire protocol v2** (ADR 0001, docs/protocol/chunks.md): a 20-byte chunk
@@ -477,8 +477,8 @@ enable UPnP or forward UDP 4433" before the first pilot ever clicks connect.
 The field diagnosis above was performed by hand exactly this way.
 
 **The alternative:** WebRTC, the second transport (ADR 0014), does ICE from both
-ends and can use TURN. The native `seyd/2` path is another way out for pilots
-that are not browsers (direction-agnostic QUIC).
+ends and can use TURN. The native `seyd/2` path (ADR 0019) has the robot listen,
+as for a browser; connecting in either direction is possible there and not built.
 
 #### SRT: Not a primary candidate
 SRT (Secure Reliable Transport, Haivision) is actively maintained (v1.5.6, July 2026; SRT Alliance with AWS, Google, Cloudflare, Microsoft) and excellent for broadcast contribution — but wrong for interactive teleoperation:
@@ -663,7 +663,7 @@ records it and its still-valid measurements.
   session tokens enforced end-to-end, org RBAC, console beyond the fleet list
 - The cloud prober (`inbound_ok` at enrolment)
 - `seyd-ffi`/`seyd.h`, Python wheels, ROS 2 node, C++ wrapper
-- Headless pilot agent and native `seyd/2` (direction-agnostic QUIC)
+- Connecting from either end over `seyd/2` (the operator side itself is built, ADR 0019)
 - LTR/intra-refresh recovery; PMTUD-driven chunk size; cert rotation;
   candidate re-gather on network change; port-mapping lease renewal in-session
 - Relay tier; mobile SDKs (on customer demand); session recording; netem CI

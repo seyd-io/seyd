@@ -401,7 +401,7 @@ Ordered: the site and its theme; the generators (C, Python, seydd config, QoS, n
 
 ### Milestone C — breadth (when customers pull it)
 19. `sdks/ros2/seyd_ros` (Humble/Jazzy) and `sdks/cpp`.
-20. `seyd-pilot-core` + `seyd-pilot-agent` (native `seyd/2`, direction-agnostic, localhost RTP/UDP front end for Archetype B).
+20. The operator side outside the browser: built as `seyd_core::Pilot` and `seydd pilot` (item 37, ADR 0019); connecting from either end is left.
 21. iOS (`SeydKit`, UniFFI + VideoToolbox), Android (UniFFI + MediaCodec), Flutter — on customer demand, **and the only route to iPhone/iPad**: the web pilot is Chromium-only (open decision 5), so no iOS device can run it. A native app is not bound by WebKit and keeps fingerprint pinning and the candidate race exactly as they are, which is why this is the mobile answer rather than the CA-signed-cert fallback. Android needs no native SDK to be reachable — the web pilot runs in Chrome on a handset today (verified 2026-09-02) — so iOS is the one that closes a real gap; the Android SDK is for customers who want a native app, not for access.
 22. Relay tier, fast: a QUIC-forwarding relay with a public UDP address (the WebSocket relay of ADR 0010 is the one that *exists*; this is the one that is fast), live upgrade from relay to direct (the prototype retried P2P every 30 s while relaying; the new engine needs the agent to accept a second `hello` for a session it already serves), FEC off over the relay, metering into the console; MPQUIC bonding evaluation; session recording.
 23. **Signaling continuity — sessions must survive the signaling socket, and deploys must be invisible** (found 2026-09-09, deferred by the owner: "fine for now"). Two facts drive this. (a) Cloud Run treats every WebSocket as one HTTP request bounded by the service's request timeout (300 s until 2026-09-09, 3600 s — the platform maximum — since, set for relayed sessions). At the deadline the socket is cut regardless of activity; every client reconnects within ~1 s. But the hub cannot tell a pilot whose socket timed out from one who closed the tab: it ends the session and sends `session-revoked`, and the robot closes a perfectly healthy QUIC session on that. So a direct session lives at most as long as the pilot's signaling socket (now 60 min), then re-races after the 15 s retry; a relayed session is cut at its own 60 min as well and does not reconnect. (b) On a redeploy, sockets stay on the *draining* old revision until they close — up to that same hour — while presence is per-instance memory. Pilots in a session are unaffected until their socket dies; new pilots get `robot-offline` until the robot's old socket dies or the robot is restarted (observed 2026-09-09; CLAUDE.md now says restart the robot after every deploy). `deploy.sh` makes two revisions per run, so two drains. The work, cheapest first: **(i)** a grace period in the hub before a dropped pilot or robot socket ends its sessions, and `auth` carrying the session ids the client believes are live so a reconnect *resumes* them — the robot is never told to revoke a session whose pilot merely reconnected; the relay socket gets the same reconnect-and-resume so a relayed session outlives the hour; **(ii)** the server closes every signaling socket itself every few minutes with a "reconnect" close code, so after a deploy robots and pilots converge on the newest revision within that interval instead of within an hour — invisible once (i) exists; **(iii)** the Redis presence + sessions of §2.5 (the part of item 8 still open), which makes every revision see the same robots and sessions and is the proper fix for both (a) and (b). Verify with a session recorded through a forced socket cut (`SEYD_WS_MAX_AGE_MS` or a deploy) showing no `session-revoked` and no gap in frames.
@@ -521,11 +521,15 @@ begins with compiling Rust.
     and publish method and result for each profile, beside a WireGuard and a
     TCP tunnel on the same link. *Done when* the lanes picture on the landing
     page can be replaced or backed by a recording of the real thing.
-37. **An operator side outside the browser** (item 20, Archetype B). A native
-    operator client that hands video, sensors and commands to local UDP/RTP, so
-    an existing control system reaches the robot without knowing about Seyd.
-    *Done when* an existing desktop tool drives a robot on another network
-    unchanged.
+37. **An operator side outside the browser** (item 20, Archetype B). *Built
+    (2027-01-01, ADR 0019)*: `seyd_core::Pilot`, and `seydd pilot` on top of it,
+    which puts a robot's video on the local network as RTP and its messages as
+    UDP or TCP, and takes commands the same way. Checked on one machine through a
+    local cloud: ffmpeg played the picture and a UDP script drove, directly and
+    relayed. **Left:** *done when* an existing desktop tool drives a robot on
+    **another network** unchanged; `Pilot` in C and Python; an RTSP output, so
+    that a player opened late does not wait for the next keyframe; connecting
+    from either end (`offer.direction`).
 38. **The DDS adapter** (needs 31; follows the shape 34 settles). Named topics
     from a DDS domain, types passed through as bytes, on an open
     implementation (choose in an ADR; the licence must pass `deny.toml`).

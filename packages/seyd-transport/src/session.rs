@@ -99,12 +99,55 @@ impl Session {
         streams: mpsc::Receiver<StreamReceiver>,
         send_buffer_capacity: usize,
     ) -> Self {
+        let header = uni_header(&prefix);
+        Self::quic(
+            id,
+            conn,
+            (prefix, header),
+            datagrams,
+            control,
+            streams,
+            send_buffer_capacity,
+        )
+    }
+
+    /// A session between two programs: nothing in front of a datagram or a
+    /// stream.
+    pub(crate) fn native(
+        id: u64,
+        conn: quinn::Connection,
+        datagrams: mpsc::Receiver<Bytes>,
+        control: oneshot::Receiver<(ControlReader, ControlWriter)>,
+        streams: mpsc::Receiver<StreamReceiver>,
+        send_buffer_capacity: usize,
+    ) -> Self {
+        let bare = (Bytes::new(), Bytes::new());
+        Self::quic(
+            id,
+            conn,
+            bare,
+            datagrams,
+            control,
+            streams,
+            send_buffer_capacity,
+        )
+    }
+
+    fn quic(
+        id: u64,
+        conn: quinn::Connection,
+        (prefix, stream_header): (Bytes, Bytes),
+        datagrams: mpsc::Receiver<Bytes>,
+        control: oneshot::Receiver<(ControlReader, ControlWriter)>,
+        streams: mpsc::Receiver<StreamReceiver>,
+        send_buffer_capacity: usize,
+    ) -> Self {
         let bytes = conn.stats().udp_tx.bytes;
         Self {
             id,
             backend: Backend::Quic(Quic {
                 conn,
-                stream_header: uni_header(&prefix),
+                stream_header,
                 prefix,
                 rate: Mutex::new(RateSample {
                     at: Instant::now(),
@@ -147,7 +190,19 @@ impl Session {
         token: &str,
         send_buffer_capacity: usize,
     ) -> anyhow::Result<Session> {
-        crate::relay::connect(id, url, session_id, token, send_buffer_capacity).await
+        crate::relay::connect(id, url, session_id, token, "robot", send_buffer_capacity).await
+    }
+
+    /// The pilot's end of a relayed session. `url` and `token` come from the
+    /// signal server's `offer`, and the robot is asked to attach once this has.
+    pub async fn relay_to_robot(
+        id: u64,
+        url: &str,
+        session_id: &str,
+        token: &str,
+        send_buffer_capacity: usize,
+    ) -> anyhow::Result<Session> {
+        crate::relay::connect(id, url, session_id, token, "pilot", send_buffer_capacity).await
     }
 
     pub fn session_id(&self) -> u64 {

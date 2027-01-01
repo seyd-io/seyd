@@ -837,7 +837,7 @@ fn build_announce(
             })
             .collect(),
         cert_fingerprints,
-        alpns: vec!["h3".into()],
+        alpns: vec!["h3".into(), "seyd/2".into()],
         nat_report: serde_json::to_value(&gathered.nat_report)?,
         channels: specs
             .iter()

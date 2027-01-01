@@ -1,0 +1,99 @@
+---
+title: "Without a browser"
+description: Put a robot's video, data and controls on your own network, and use the software you already drive with.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import config from '@repo/examples/operator/operator.toml?raw';
+import example from '@repo/packages/seyd-core/examples/minimal_pilot.rs?raw';
+
+Your operator may already have software: a ground station, a control room, a
+joystick program, a recorder. `seydd pilot` runs beside it and puts the robot's
+channels on your local network, as if the robot were there. The software does not
+have to know about Seyd.
+
+| At the robot | On your network |
+|---|---|
+| Video channel | RTP, encoded as the camera made it |
+| Sensor channel | One UDP datagram per message, or a TCP connection |
+| Command channel | A UDP or TCP port that takes commands in |
+
+It is the same program as [the robot's daemon](/docs/robot/daemon/), in another mode.
+
+## Set it up
+
+<Code code={config} lang="toml" title="examples/operator/operator.toml" />
+
+1. Build the daemon: `cargo build -p seydd --release`.
+2. List the channels you want, by the names they have at the robot. The log lists
+   every channel the robot has when it connects, so you can start with none.
+3. Start it: `seydd pilot --config operator.toml`.
+4. Open the picture: `ffplay -protocol_whitelist file,udp,rtp -fflags nobuffer -flags low_delay camera.sdp`,
+   or give your own player the RTP port.
+
+Every key is in [the reference](/docs/reference/seydd-config/#the-operators-file).
+
+**Access.** A robot that is open to the public needs nothing more. For others, make an
+[API key](/docs/cloud/access/#api-keys) with the `session.create` scope and put it in a
+file (`api_key_file`) or in `SEYD_API_KEY`.
+
+## Know how the connection is
+
+The browser shows the operator when the session is relayed or lost. Here your
+software has to. With `[status]` set, the daemon sends one JSON object per UDP datagram:
+
+```json
+{"type": "session", "state": "connected", "role": "driver", "path": "host", "relayed": null}
+{"type": "session", "state": "disconnected", "reason": "nothing heard from the robot"}
+{"type": "session", "state": "ended", "reason": "time-limit"}
+{"type": "silence", "channel": "position", "silent": true}
+{"type": "message-gap", "channel": "log", "missed": 3, "reason": "skipped"}
+```
+
+- `relayed` holds the reason when no direct path worked and the cloud carries the
+  session. Show it: everything takes longer. `relay = false` refuses it instead.
+- `role` is `observer` when somebody else drives. Commands are then not sent.
+- After `disconnected` it tries again by itself. After `ended` it does not: the robot's
+  program sent this side away, and the daemon exits.
+- `silence` is a sensor that passed [its deadline](/docs/robot/messages/#when-the-messages-stop).
+
+## Keep it safe
+
+- **Anyone who can reach a command port can drive the robot.** It has no password.
+  Keep it on `127.0.0.1`, unless another machine on a network you trust sends the commands.
+- **Send commands at an even rate**, and give the channel a deadline at the robot. The
+  daemon does not repeat them, so when your software stops or hangs, the robot notices.
+- The sockets on your network are not encrypted. The link to the robot is.
+
+## What to know before you plan on it
+
+- **ROS 2 and DDS do not find each other through this.** They discover by multicast and
+  open ports of their own. Choose the topics you need, and let a small program on each
+  side pass their messages to a channel.
+- **Open the player first.** One opened in the middle of a session waits for the next
+  keyframe, up to ten seconds. The SDP file from the last run can be opened again.
+- **H.264 and H.265 only.** Motion JPEG is not sent on.
+- **The robot must be new enough.** An older one is reached only through the relay, and the
+  log says so.
+- **One daemon, one robot.** Run one for each, with ports of their own.
+
+An output can also be another machine, or a multicast group such as
+`rtp://239.1.2.3:5600` that several screens open.
+
+## In your own Rust program
+
+`seyd_core::Pilot` is what the daemon is built on. `Pilot::start` returns a handle and a
+stream of `PilotEvent`s, and keeps the session up until you call `stop`.
+
+<Code code={example} lang="rust" title="packages/seyd-core/examples/minimal_pilot.rs" />
+
+- `Connected` names the role, the path and the robot's channels. `Disconnected` comes
+  before each new attempt, and `Ended` is the last event.
+- `Frame` is an encoded picture. `after_gap` means that pictures before it are missing.
+- `Message`, `MessageGap` and `Silence` are [messages](/docs/robot/messages/) as the page gets them.
+- `send` refuses a command while not connected or not driving, and keeps nothing for later.
+
+Read events without stopping for long: while you do, nothing else from the robot is read either.
+
+C and Python do not have this side yet. The reasons behind the design are in
+[ADR 0019](/docs/reference/adr/0019-an-operator-side-without-a-browser/).

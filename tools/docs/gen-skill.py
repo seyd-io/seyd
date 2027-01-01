@@ -16,7 +16,7 @@ build when the hand-written part has gone stale in a way a script can see:
   * Every public surface below must be mentioned somewhere in the skill:
     the C ABI's functions and callbacks, the Python Agent's methods and
     handlers, <seyd-video>'s observed attributes, SeydSession's events and
-    failure reasons, the Rust AgentEvent variants, the daemon's
+    failure reasons, the Rust AgentEvent and PilotEvent variants, the daemon's
     publisher-control message types and the <seyd-connect-error> failure
     classes. Add a function, attribute or event and the build fails until
     the skill says what an integrator does with it.
@@ -122,6 +122,9 @@ def surfaces() -> dict[str, list[str]]:
     agent_rs = (ROOT / "packages/seyd-core/src/agent.rs").read_text()
     variants = re.findall(r"^    ([A-Z][A-Za-z]+)", re.search(r"pub enum AgentEvent \{(.*?)\n\}", agent_rs, re.S).group(1), re.M)
 
+    pilot_rs = (ROOT / "packages/seyd-core/src/pilot/mod.rs").read_text()
+    pilot_variants = re.findall(r"^    ([A-Z][A-Za-z]+)", re.search(r"pub enum PilotEvent \{(.*?)\n\}", pilot_rs, re.S).group(1), re.M)
+
     protocol = (ROOT / "docs/protocol/seydd.md").read_text()
     message_types = sorted(set(re.findall(r'\{"type": "([a-z-]+)"', protocol)))
 
@@ -137,6 +140,7 @@ def surfaces() -> dict[str, list[str]]:
         "SeydSession event": events,
         "FailureReason": reasons,
         "AgentEvent variant": variants,
+        "PilotEvent variant": pilot_variants,
         "publisher-control message type": message_types,
         "FailureClass": classes,
     }

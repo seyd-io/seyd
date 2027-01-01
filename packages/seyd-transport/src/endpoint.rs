@@ -61,7 +61,7 @@ pub struct Endpoint {
     cfg: TransportConfig,
 }
 
-fn install_crypto_provider() {
+pub(crate) fn install_crypto_provider() {
     // Idempotent; a second install returns Err, which is fine.
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
@@ -81,7 +81,7 @@ fn make_server_config(cert: &Cert, cfg: &TransportConfig) -> anyhow::Result<quin
     .with_protocol_versions(&[&rustls::version::TLS13])?
     .with_no_client_auth()
     .with_single_cert(cert_chain, key)?;
-    tls.alpn_protocols = vec![b"h3".to_vec()];
+    tls.alpn_protocols = vec![b"h3".to_vec(), crate::native::ALPN.to_vec()];
     tls.max_early_data_size = 0;
 
     let mut transport = quinn::TransportConfig::default();
@@ -161,6 +161,11 @@ impl Endpoint {
                             }
                         };
                         tracing::info!(session = id, peer = %conn.remote_address(), "quic connection");
+                        if crate::native::is_native(&conn) {
+                            let session = crate::native::accept(conn, id, send_buffer);
+                            let _ = tx.send(session).await;
+                            return;
+                        }
                         if let Err(e) = webtransport::serve(conn, id, tx, send_buffer).await {
                             tracing::debug!(session = id, "h3 connection ended: {e:#}");
                         }

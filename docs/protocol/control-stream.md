@@ -1,7 +1,10 @@
 # Control stream
 
 One bidirectional stream, opened by the **pilot** immediately after the
-WebTransport session is established. Newline-delimited JSON, UTF-8, one object
+session is established: over WebTransport for a browser, or over bare QUIC with
+ALPN `seyd/2` for a program (ADR 0019). The two differ only in framing: over
+`seyd/2` there is no HTTP/3, so a datagram starts with the chunk header and a
+message stream with its own first byte. Newline-delimited JSON, UTF-8, one object
 per line. **The pilot speaks first**: the agent learns the stream from the
 first inbound line, and nothing it writes before then is delivered.
 

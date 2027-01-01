@@ -13,11 +13,11 @@ pub async fn run(addr: String, limit: usize, tx: mpsc::Sender<Bytes>) {
     let listener = match TcpListener::bind(&addr).await {
         Ok(l) => l,
         Err(e) => {
-            tracing::error!(%addr, error = %e, "sensor input: bind failed");
+            tracing::error!(%addr, error = %e, "message input: bind failed");
             return;
         }
     };
-    tracing::info!(%addr, "sensor input listening (tcp)");
+    tracing::info!(%addr, "message input listening (tcp)");
     serve(listener, limit, tx).await
 }
 
@@ -28,13 +28,13 @@ async fn serve(listener: TcpListener, limit: usize, tx: mpsc::Sender<Bytes>) {
                 let tx = tx.clone();
                 tokio::spawn(async move {
                     if let Err(e) = read(&mut stream, limit, tx).await {
-                        tracing::warn!(%from, "sensor input closed: {e}");
+                        tracing::warn!(%from, "message input closed: {e}");
                     }
                 });
             }
             Err(e) => {
                 // Out of file descriptors, most likely: do not spin on it.
-                tracing::warn!(error = %e, "sensor input: accept failed");
+                tracing::warn!(error = %e, "message input: accept failed");
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         }

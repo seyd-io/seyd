@@ -50,6 +50,16 @@ describe('Reassembler', () => {
     expect(r.counters.framesRecovered).toBe(1);
   });
 
+  it('reads the frame meta also when the chunk that holds it was lost', () => {
+    const { r, frames } = make();
+    const data = payload(5000);
+    const chunks = encodeFrame(data, { channelId: 1, frameId: 1, keyframe: true, fecPct: 50, meta: { captureTsUs: 42n, seqInGop: 0 } });
+    feed(r, chunks.slice(1));
+    expect(frames).toHaveLength(1);
+    expect(frames[0].captureTsUs).toBe(42n);
+    expect(Buffer.from(frames[0].data).equals(Buffer.from(data))).toBe(true);
+  });
+
   it('closes out on silence and reports loss; gates decode order', () => {
     vi.useFakeTimers();
     const { r, frames, losses } = make();

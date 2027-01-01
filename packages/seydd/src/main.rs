@@ -7,11 +7,15 @@
 //! seydd supplies the parts that are specific to running as a daemon — TOML
 //! configuration, RTSP/RTP, UDP and TCP inputs, command outputs, and the UDP
 //! publisher-control channel. `seyd-ffi` hosts the same agent differently.
+//!
+//! `seydd pilot` is the other end: a host of [`seyd_core::Pilot`] for the
+//! operator's network (ADR 0019).
 
 mod config;
 mod enrol;
 mod input;
 mod output;
+mod pilot;
 mod publisher_control;
 
 use clap::Parser;
@@ -46,6 +50,13 @@ enum Command {
         #[arg(long)]
         signal_url: Option<String>,
     },
+    /// The operator's side: put a robot's channels on this network, and take
+    /// commands for it from local programs (ADR 0019).
+    Pilot {
+        /// Path to the operator's configuration.
+        #[arg(long)]
+        config: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -56,6 +67,9 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
     let cli = Cli::parse();
+    if let Some(Command::Pilot { config }) = &cli.command {
+        return pilot::run(config).await;
+    }
     let cfg = Config::load(&cli.config)?;
 
     if let Some(Command::Enrol { token, signal_url }) = &cli.command {
