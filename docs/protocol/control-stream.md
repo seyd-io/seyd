@@ -8,7 +8,7 @@ first inbound line, and nothing it writes before then is delivered.
 | direction | type | fields |
 |---|---|---|
 | P→A | `hello` | `proto: 2`, `session_id` (from the signal `offer`), `client: {kind: "browser"\|"native", name, version}`, `token` (the session token; optional only when the robot allows anonymous pilots), `streams` (`1`: the pilot reads message streams, `chunks.md`; absent from older pilots) |
-| A→P | `welcome` | `session_id`, `role: "driver"\|"observer"`, `channels: [{id, kind, name, codec, fps, delivery, max_message_bytes, retain}]` (`chunks.md`), `qos: {profile, deadline_delta_ms, deadline_key_ms, presentation_delay_ms, on_loss}`, `t_agent_us` |
+| A→P | `welcome` | `session_id`, `role: "driver"\|"observer"`, `channels: [{id, kind, name, codec, fps, delivery, max_message_bytes, retain, deadline_ms}]` (`chunks.md`), `qos: {profile, deadline_delta_ms, deadline_key_ms, presentation_delay_ms, on_loss}`, `t_agent_us` |
 | A→P | `denied` | `reason` — then the agent closes the session. `unknown-session` (not announced by the cloud, expired, used or revoked), `token-required`, `token-rejected` (bad signature, another robot, no known scope), `token-expired`, `token-unverifiable` (the robot could not fetch the cloud's key), `robot-busy`, `unsupported proto` |
 | P→A | `ping` | `t1` (pilot µs) |
 | A→P | `pong` | `t1`, `t2` (agent µs at receipt) |

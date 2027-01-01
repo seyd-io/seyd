@@ -73,6 +73,7 @@ async fn seyd(control: Arc<Control>, frames: broadcast::Sender<Arc<Frame>>) -> a
         max_message_bytes: 0,
         retain: false,
         max_age_ms: None,
+        deadline_ms: 0,
     };
     let (agent, mut events) = Agent::start(AgentConfig {
         robot_id: arg("--robot", "seyd-sim"),

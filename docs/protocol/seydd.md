@@ -36,6 +36,8 @@ codec  = "json"
 # delivery = "every"                            # each message arrives, in order; the default is "latest"
 # max_message_bytes = 4096                       # larger ones are refused; 65507 unless set, 1 MiB over tcp://
 # max_age_ms = 2000                              # drop an older command; the default on "every"
+# deadline_ms = 500                              # the longest silence; 0, the default, is no limit
+# on_silence = '{"stop":true}'                   # sent to `output` when deadline_ms passes
 
 [publisher_control]
 udp = "127.0.0.1:5003"
@@ -206,6 +208,7 @@ object per datagram, fire-and-forget:
 {"type": "session", "state": "started"|"ended", "session_id": "…", "role": "driver"|"observer", "sessions": 1}
 {"type": "message-gap", "session_id": "…", "channel": 4, "missed": 3, "reason": "skipped"|"overflow"|"session-ended"|"too-old"}
 {"type": "message-gap", "channel": 4, "missed": 1, "reason": "undelivered"}
+{"type": "silence", "channel": 3, "silent": true|false}
 ```
 
 `video-config` is sent once at start (`reason: "profile"`), whenever the QoS

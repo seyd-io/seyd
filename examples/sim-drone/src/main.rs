@@ -86,6 +86,7 @@ fn channel(id: u8, kind: ChannelKind, name: &str, codec: &str) -> ChannelSpec {
         max_message_bytes: 0,
         retain: false,
         max_age_ms: None,
+        deadline_ms: 0,
     }
 }
 

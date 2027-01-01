@@ -26,6 +26,13 @@ export interface ChannelInfo {
    * long; put the time in the message if it matters.
    */
   retain?: boolean;
+  /**
+   * The longest the channel may go without a message, in ms (ADR 0018); absent
+   * means no limit. On a sensor channel the session reports it with `silence`.
+   * On a command channel the robot stops when it passes, so send several times
+   * as often for as long as the operator is in control.
+   */
+  deadline_ms?: number;
 }
 
 /** How a sensor or command channel delivers; set by the robot. See `ChannelInfo.delivery`. */
@@ -222,6 +229,13 @@ export interface SessionEvents {
   sensor: SensorEvent;
   /** Messages are missing: sensor messages the robot gave up on, or your own commands. */
   'message-gap': MessageGapEvent;
+  /**
+   * A sensor channel with a deadline (ADR 0018) has gone without a message for
+   * that long (`silent: true`), or is back (`silent: false`, just before the
+   * message). Each comes once. Mark what you show as old in between. Not
+   * reported while there is no connection: `state` says that.
+   */
+  silence: { channel: ChannelInfo; silent: boolean };
   link: LinkQuality;
   stats: PilotStats;
   error: { message: string; fatal: boolean };

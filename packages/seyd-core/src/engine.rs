@@ -64,6 +64,12 @@ pub enum Event {
         missed: u32,
         reason: GapReason,
     },
+    /// A command channel went silent for longer than its deadline, or is back
+    /// (ADR 0018).
+    Silence {
+        channel: u8,
+        silent: bool,
+    },
     /// Seyd's request to the publisher (`video-config`).
     RequestedConfig(serde_json::Value),
     /// A pilot needs a recovery point on this channel (`recovery-request`).
@@ -454,8 +460,21 @@ struct RecoveryState {
 /// Messages get this much however narrow the link is.
 const MIN_MESSAGE_KBPS: u32 = 100;
 
+/// The silence of one command channel (ADR 0018). It belongs to the channel and
+/// not to a session, so a driver who reconnects in time is not a silence.
+#[derive(Default)]
+struct Watch {
+    /// When the last command was handed to the host; `None` before the first
+    /// and during a silence, when nobody waits.
+    heard: Option<tokio::time::Instant>,
+    silent: bool,
+}
+
 struct Inner {
     cfg: EngineConfig,
+    /// Command channels that have a deadline. Held while a command or a report
+    /// is handed to the host, so that they come in the right order.
+    watches: HashMap<u8, tokio::sync::Mutex<Watch>>,
     profile: RwLock<&'static Profile>,
     sessions: Mutex<HashMap<u64, Arc<SessionState>>>,
     /// Sessions the cloud announced that have not connected yet. This is what
@@ -544,6 +563,12 @@ impl Engine {
             .iter()
             .map(|c| (c.id, AtomicU32::new(0)))
             .collect();
+        let watches = cfg
+            .channels
+            .iter()
+            .filter(|c| c.kind == ChannelKind::Command && c.deadline_ms > 0)
+            .map(|c| (c.id, Default::default()))
+            .collect();
         let profile = cfg.profile;
         // Only channels that actually declared a ladder get an entry, so a
         // single-stream robot pays nothing for simulcast existing.
@@ -580,6 +605,7 @@ impl Engine {
                 .unwrap_or(0),
         );
         let inner = Arc::new(Inner {
+            watches,
             profile: RwLock::new(cfg.profile),
             cfg,
             sessions: Mutex::new(HashMap::new()),
@@ -1091,7 +1117,48 @@ impl Engine {
             channel: ch.id,
             payload: m.payload,
         };
-        self.inner.events.send(command).await.is_ok()
+        let Some(watch) = self.inner.watches.get(&ch.id) else {
+            return self.inner.events.send(command).await.is_ok();
+        };
+        let mut w = watch.lock().await;
+        if std::mem::take(&mut w.silent) {
+            self.silence(ch.id, false).await;
+        }
+        let taken = self.inner.events.send(command).await.is_ok();
+        let now = tokio::time::Instant::now();
+        if w.heard.replace(now).is_none() {
+            let limit = Duration::from_millis(ch.deadline_ms.into());
+            tokio::spawn(self.clone().watch_silence(ch.id, now + limit, limit));
+        }
+        taken
+    }
+
+    /// Wait for a command channel to go silent, report it, and be done: the next
+    /// command starts a new watch.
+    async fn watch_silence(self, channel: u8, mut due: tokio::time::Instant, limit: Duration) {
+        loop {
+            tokio::time::sleep_until(due).await;
+            let mut w = self.inner.watches[&channel].lock().await;
+            let Some(heard) = w.heard else { return };
+            due = heard + limit;
+            if due <= tokio::time::Instant::now() {
+                *w = Watch {
+                    heard: None,
+                    silent: true,
+                };
+                self.silence(channel, true).await;
+                return;
+            }
+        }
+    }
+
+    async fn silence(&self, channel: u8, silent: bool) {
+        tracing::info!(channel, silent, "commands");
+        let _ = self
+            .inner
+            .events
+            .send(Event::Silence { channel, silent })
+            .await;
     }
 
     /// Accept sessions from the endpoint forever.
@@ -2189,6 +2256,7 @@ mod admission_tests {
             max_message_bytes: 0,
             retain: false,
             max_age_ms: None,
+            deadline_ms: 0,
         };
         let every = |c: ChannelSpec| ChannelSpec {
             delivery: Delivery::Every,
@@ -2200,7 +2268,10 @@ mod admission_tests {
                     true => ch(1, ChannelKind::Video, "cam"),
                     false => ch(1, ChannelKind::Sensor, "cam"),
                 },
-                ch(2, ChannelKind::Command, "drive"),
+                ChannelSpec {
+                    deadline_ms: 300,
+                    ..ch(2, ChannelKind::Command, "drive")
+                },
                 ch(3, ChannelKind::Sensor, "position"),
                 every(ch(4, ChannelKind::Sensor, "log")),
                 every(ch(5, ChannelKind::Command, "mode")),
@@ -2475,7 +2546,10 @@ mod admission_tests {
                 let e = rx.recv().await.unwrap();
                 if matches!(
                     e,
-                    Event::Command { .. } | Event::MessageGap { .. } | Event::SessionEnded { .. }
+                    Event::Command { .. }
+                        | Event::MessageGap { .. }
+                        | Event::SessionEnded { .. }
+                        | Event::Silence { .. }
                 ) {
                     return e;
                 }
@@ -2582,6 +2656,45 @@ mod admission_tests {
             e => panic!("{e:?}"),
         }
         assert_eq!(command(event(&mut rx).await), (5, b"dock".to_vec()));
+    }
+
+    #[tokio::test]
+    async fn a_silent_command_channel_is_told_once_and_so_is_its_return() {
+        let (e, mut rx) = engine(None, 4);
+        let silence = |e: Event| match e {
+            Event::Silence { channel: 2, silent } => silent,
+            e => panic!("{e:?}"),
+        };
+        let mut a = stream_pilot(&e, 1, "a", Role::Driver).await;
+        // Nobody has driven yet, which is not a silence.
+        let none = tokio::time::timeout(Duration::from_millis(500), event(&mut rx));
+        assert!(none.await.is_err());
+        piece(&mut a, 1, 0, &[1, 2]).await;
+        for seq in 1..=4 {
+            piece(&mut a, 1, 0, &message(seq, b"go")).await;
+            assert_eq!(command(event(&mut rx).await).0, 2);
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        let last = Instant::now();
+        assert!(silence(event(&mut rx).await));
+        assert!(last.elapsed() < Duration::from_millis(1000));
+        // Once, however long it lasts; then its return, before the command.
+        let none = tokio::time::timeout(Duration::from_millis(700), event(&mut rx));
+        assert!(none.await.is_err());
+        piece(&mut a, 1, 0, &message(5, b"go")).await;
+        assert!(!silence(event(&mut rx).await));
+        assert_eq!(command(event(&mut rx).await), (2, b"go".to_vec()));
+        // The driver leaves and another is there in time: only the end is told.
+        drop(a.close(None).await);
+        assert!(matches!(event(&mut rx).await, Event::SessionEnded { .. }));
+        let mut b = stream_pilot(&e, 2, "b", Role::Driver).await;
+        let open = [vec![1, 2], message(1, b"mine")].concat();
+        piece(&mut b, 1, 0, &open).await;
+        assert_eq!(command(event(&mut rx).await), (2, b"mine".to_vec()));
+        // Nobody follows this one, and the robot is told though no session is left.
+        drop(b.close(None).await);
+        assert!(matches!(event(&mut rx).await, Event::SessionEnded { .. }));
+        assert!(silence(event(&mut rx).await));
     }
 
     #[tokio::test]

@@ -41,7 +41,9 @@ the plan; follow it.
   rest), 0014 (WebRTC as a
   second transport; the measured comparison is in it), 0015 (a robot can end a
   session and say why; the pilot does not reconnect by itself after that), 0016 (a pilot that loses its
-  connection comes back by itself, in its own place), 0017 (two-way sound over WebRTC; proposed, not built). Add one for every
+  connection comes back by itself, in its own place), 0017 (two-way sound over WebRTC; proposed, not built), 0018 (a channel can have a
+  deadline: the receiving end is told when it goes silent and when it is back, and the daemon can
+  send the robot its stop message). Add one for every
   decision of that weight; never change a wire format or public API without one.
 - **SPEC.md** — product specification: vision, use cases, architecture,
   the no-transcoding principle, latency reality, technology choices. Written

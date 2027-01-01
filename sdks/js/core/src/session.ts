@@ -11,6 +11,7 @@ import { Host, InlineHost, WorkerHost, workerSupported } from './host.js';
 import { MAX_IN_DATAGRAM, MESSAGE_HEADER, messageLimit, queueLimit } from './messages.js';
 import { openRtc, rtcSupported } from './rtc.js';
 import { SignalClient } from './signal.js';
+import { SilenceWatch } from './silence.js';
 import { ChannelInfo, FailureReason, Offer, P2pFailure, PilotStats, QosInfo, SessionEvents, SessionState, TransportKind } from './types.js';
 
 export interface SeydSessionOptions {
@@ -49,6 +50,12 @@ export interface SeydSessionOptions {
    * hold a frame, and unset means 0.
    */
   presentationDelayMs?: number;
+  /**
+   * The longest a sensor channel may go without a message, in ms, by channel
+   * name, before `silence` is emitted (ADR 0018). Takes the place of what the
+   * robot set for that channel; 0 turns it off.
+   */
+  deadlines?: Record<string, number>;
   retryMs?: number;
   /**
    * Which direct transport to use (ADR 0014). `auto`, the default, tries
@@ -117,6 +124,11 @@ export class SeydSession {
   private queued = new Map<number, number>();
   private datagramLimit = 0;
 
+  private silence = new SilenceWatch((id, silent) => {
+    const channel = this.channels.find((c) => c.id === id);
+    if (channel) this.emit('silence', { channel, silent });
+  });
+
   private inWorker = false;
   private liveSince = 0;
   /** When the engine last said anything, by the wall clock, which goes on while a phone sleeps. */
@@ -171,7 +183,10 @@ export class SeydSession {
     return () => set!.delete(h as Handler<unknown>);
   }
   private emit<K extends keyof SessionEvents>(type: K, ev: SessionEvents[K]): void { this.handlers.get(type)?.forEach((h) => h(ev)); }
-  private setState(state: SessionState, detail?: string): void { this.state = state; this.emit('state', { state, detail }); }
+  private setState(state: SessionState, detail?: string): void {
+    if (state !== 'connected' && state !== 'connecting') this.silence.stop();
+    this.state = state; this.emit('state', { state, detail });
+  }
 
   async connect(robotId: string): Promise<void> {
     if (this.closed) throw new Error('session is closed');
@@ -348,6 +363,8 @@ export class SeydSession {
         this.queued.clear();
         this.channels = ev.channels; this.qos = ev.qos; this.role = ev.role; this.pathLabel = ev.pathLabel; this.transport = ev.transport;
         if (this.sessionId) this.signal.report(this.sessionId, ev.transport, { path_label: ev.pathLabel });
+        this.silence.start(new Map(ev.channels.filter((c) => c.kind === 'sensor')
+          .map((c): [number, number] => [c.id, this.o.deadlines?.[c.name] ?? c.deadline_ms ?? 0]).filter(([, ms]) => ms > 0)));
         this.emit('welcome', { sessionId: ev.sessionId, role: ev.role, channels: ev.channels, qos: ev.qos, pathLabel: ev.pathLabel, transport: ev.transport });
         break;
       case 'want-rtc': void this.openWebRtc(ev.sessionId, ev.timeoutMs); break;
@@ -367,6 +384,7 @@ export class SeydSession {
       case 'sensor': {
         const ch = this.channels.find((c) => c.id === ev.channelId);
         if (!ch) break;
+        this.silence.heard(ch.id);
         let data: unknown = ev.raw;
         if (ch.codec === 'json') { try { data = JSON.parse(this.decoderText.decode(ev.raw)); } catch { data = null; } }
         this.emit('sensor', { channel: ch, seq: ev.seq, data, raw: ev.raw, sendTs: ev.sendTs });

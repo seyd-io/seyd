@@ -5,7 +5,8 @@
 
 The same channels as examples/messages-robot/seydd.toml: a position where the
 newest counts, a log where every line arrives, a map kept for each operator who
-joins, and a mode command that must arrive, but not late.
+joins, a drive command that must keep coming, and a mode command that must
+arrive, but not late.
 
     python3 messages_robot.py <robot_id> <signal_url> [credential_path]
 """
@@ -27,6 +28,8 @@ def main(robot_id: str, signal_url: str, credential_path: str = "./robot.key") -
         map_ = agent.add_channel(
             ChannelKind.SENSOR, "map", codec="octet-stream", retain=True
         )
+        # Sent many times a second. Half a second without one is a lost operator.
+        drive = agent.add_channel(ChannelKind.COMMAND, "drive", deadline_ms=500)
         agent.add_channel(
             ChannelKind.COMMAND,
             "mode",
@@ -36,7 +39,13 @@ def main(robot_id: str, signal_url: str, credential_path: str = "./robot.key") -
         )
 
         # Handlers run on one Seyd thread and must not block.
-        agent.on_command = lambda channel, payload: print("mode:", payload.decode())
+        agent.on_command = lambda channel, payload: print(
+            "drive:" if channel == drive.id else "mode:", payload.decode()
+        )
+        # Once when the commands stop, whatever the cause, and once when they are back.
+        agent.on_silence = lambda channel, silent: print(
+            "stop: nobody is driving" if silent else "driving again"
+        )
         # "too-old" is a command that was not carried out; the operator is told.
         agent.on_message_gap = lambda session, channel, missed, reason: print(
             f"{missed} message(s) missing on channel {channel}: {reason}"

@@ -42,6 +42,7 @@ async fn main() -> anyhow::Result<()> {
         max_message_bytes: 0, // the default, 1 MiB
         retain: false,        // true for a map or a configuration published once
         max_age_ms: None,
+        deadline_ms: 0,
     };
     let drive = ChannelSpec {
         id: 2,
@@ -56,6 +57,7 @@ async fn main() -> anyhow::Result<()> {
         max_message_bytes: 0,
         retain: false,
         max_age_ms: None,
+        deadline_ms: 0,
     };
 
     // Everything not set here keeps the same default as `seydd.toml`.

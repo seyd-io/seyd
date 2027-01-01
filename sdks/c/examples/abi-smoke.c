@@ -92,6 +92,12 @@ int main(void) {
     CHECK(seyd_channel_set_message_options(agent, sensor, &aged) == SEYD_ERR_INVALID_ARG);
     seyd_message_options huge = {.max_message_bytes = 16 * 1024 * 1024 + 1};
     CHECK(seyd_channel_set_message_options(agent, sensor, &huge) == SEYD_ERR_INVALID_ARG);
+    /* Deadlines (ADR 0018): sensors and commands. */
+    CHECK(seyd_channel_set_deadline(agent, command, 500) == SEYD_OK);
+    CHECK(seyd_channel_set_deadline(agent, sensor, 1000) == SEYD_OK);
+    CHECK(seyd_channel_set_deadline(agent, video, 500) == SEYD_ERR_INVALID_ARG);
+    CHECK(seyd_channel_set_deadline(agent, 99, 500) == SEYD_ERR_NOT_FOUND);
+    CHECK(seyd_set_on_silence(agent, NULL, NULL) == SEYD_OK);
     CHECK(seyd_set_message_share(agent, 0) == SEYD_ERR_INVALID_ARG);
     CHECK(seyd_set_message_share(agent, 101) == SEYD_ERR_INVALID_ARG);
     CHECK(seyd_set_message_share(agent, 50) == SEYD_OK);

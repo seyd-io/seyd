@@ -88,9 +88,10 @@ whose answer you already have and explain the ones the user finds odd.
     return home, hold the last command for N ms then zero.
     *Decides the session-end handler and the command hold.* Seyd fires
     `session ended` at once when the pilot closes its page and within about
-    ten seconds (QUIC idle timeout) when it simply disappears; anything
-    faster than that is the robot's own hold on the command stream (zero
-    the actuators when the pilot's repeats stop).
+    ten seconds (QUIC idle timeout) when it simply disappears. For anything
+    faster, give the command channel a `deadline_ms` (start at 500) and its stop
+    message (`on_silence` in the daemon, the silence handler in the SDKs).
+    *Ask for N, and for what stops the robot if Seyd itself does.*
 15. **How old may a command be before it is ignored?** A command that sat in
     a queue is not the operator's current intent.
     *Decides `max_age_ms`* on the command channel (default: 2 s on `every`, no

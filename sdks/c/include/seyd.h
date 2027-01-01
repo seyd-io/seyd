@@ -281,6 +281,15 @@ typedef void (*seyd_message_gap_fn)(void *user,
                                     const char *reason);
 
 /**
+ * A command channel with a deadline went silent, or is back (ADR 0018).
+ * `silent` is true once, after the last command, when none has arrived for the
+ * channel's deadline, whatever the cause: stop the robot. It is false once,
+ * before the next command. Called on the same thread, and under the same rules,
+ * as every callback in `seyd_callbacks`.
+ */
+typedef void (*seyd_silence_fn)(void *user, uint8_t channel, bool silent);
+
+/**
  * Engine counters, sampled atomically-ish (each field is atomic; the set is
  * not a consistent snapshot).
  */
@@ -396,6 +405,34 @@ enum seyd_status seyd_channel_set_message_options(struct seyd_agent *agent,
 enum seyd_status seyd_set_on_message_gap(struct seyd_agent *agent,
                                          seyd_message_gap_fn callback,
                                          void *user);
+
+/**
+ * Say how long a sensor or command channel may go without a message, in
+ * milliseconds; 0, the default, is no limit (ADR 0018). Silence on a command
+ * channel is reported to the callback set with `seyd_set_on_silence`, from the
+ * first command on. Silence on a sensor channel is reported to the pilot. Only
+ * valid before `seyd_agent_start`, on a channel added by `seyd_channel_add`.
+ *
+ * # Safety
+ * `agent` must come from `seyd_agent_create`.
+ */
+enum seyd_status seyd_channel_set_deadline(struct seyd_agent *agent,
+                                           uint8_t channel,
+                                           uint32_t deadline_ms);
+
+/**
+ * Set the callback for command channels that go silent and come back. It is
+ * not a field of `seyd_callbacks`, whose layout is part of the ABI. Only valid
+ * before `seyd_agent_start`. `user` is passed back as its first argument. NULL
+ * `callback` ignores the event.
+ *
+ * # Safety
+ * `agent` must come from `seyd_agent_create`; `user` must stay valid until
+ * `seyd_agent_destroy` returns.
+ */
+enum seyd_status seyd_set_on_silence(struct seyd_agent *agent,
+                                     seyd_silence_fn callback,
+                                     void *user);
 
 /**
  * How much of the bitrate messages may use beside video, in percent, 1 to 100;

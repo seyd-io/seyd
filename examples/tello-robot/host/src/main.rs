@@ -265,6 +265,7 @@ async fn main() -> anyhow::Result<()> {
             max_message_bytes: 0,
             retain: false,
             max_age_ms: None,
+            deadline_ms: 0,
         },
         ChannelSpec {
             id: 2,
@@ -278,6 +279,7 @@ async fn main() -> anyhow::Result<()> {
             max_message_bytes: 0,
             retain: false,
             max_age_ms: None,
+            deadline_ms: 0,
         },
         ChannelSpec {
             id: 3,
@@ -291,6 +293,7 @@ async fn main() -> anyhow::Result<()> {
             max_message_bytes: 0,
             retain: false,
             max_age_ms: None,
+            deadline_ms: 0,
         },
     ];
     let (agent, mut events) = Agent::start(AgentConfig {

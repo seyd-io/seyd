@@ -60,7 +60,7 @@ Every fallible call returns a `seyd_status`; `SEYD_OK` is zero.
 
 Walking through it:
 
-- **Callbacks** come first. Each prints and returns; `on_session_ended` is where a real robot parks its actuators, `on_requested_config` where it reconfigures its encoder. `on_signal_state` reports connected, disconnected or denied, and the robot is unreachable while signaling is down.
+- **Callbacks** come first. Each prints and returns; `on_session_ended` is where a real robot parks its actuators (and `seyd_set_on_silence`, with a [deadline](/docs/robot/messages/#when-the-messages-stop), where it stops long before that), `on_requested_config` where it reconfigures its encoder. `on_signal_state` reports connected, disconnected or denied, and the robot is unreachable while signaling is down.
 - **`seyd_init_logging("info")`** installs a stderr log filtered by a directive such as `info` or `seyd_core=debug`. Optional, at most once, before creating an agent.
 - **`seyd_config`** sets the robot id, the signal URL and the credential path from `argv`; a zero `quic_port` or `max_sessions` and a NULL `qos_profile` take the same defaults as `seydd.toml` (4433, 4, `balanced`).
 - **`seyd_channel_add`** twice: a `telemetry` sensor channel and a `drive` command channel. The id written to `out_channel_id` is what `seyd_push_message` takes.

@@ -128,6 +128,14 @@ pub enum AgentEvent {
         missed: u32,
         reason: GapReason,
     },
+    /// A command channel with a [`ChannelSpec::deadline_ms`] went silent, or is
+    /// back (ADR 0018). `silent: true` comes once, after the last command, when
+    /// none has arrived for that long, whatever the cause: stop the robot.
+    /// `silent: false` comes once, before the next command.
+    Silence {
+        channel: u8,
+        silent: bool,
+    },
     /// Seyd's request to the publisher (`video-config`).
     RequestedConfig(serde_json::Value),
     /// A pilot needs a recovery point on this channel.
@@ -515,6 +523,7 @@ async fn maintain(
                     }
                     Event::Command { channel, payload } => AgentEvent::Command { channel, payload },
                     Event::MessageGap { signal_id, channel, missed, reason } => AgentEvent::MessageGap { signal_id, channel, missed, reason },
+                    Event::Silence { channel, silent } => AgentEvent::Silence { channel, silent },
                     Event::RequestedConfig(v) => AgentEvent::RequestedConfig(v),
                     Event::RecoveryRequest { channel, kind, reason } => AgentEvent::RecoveryRequest { channel, kind, reason },
                     Event::LayerChanged { channel, layer, name, reason } => AgentEvent::LayerChanged { channel, layer, name, reason },

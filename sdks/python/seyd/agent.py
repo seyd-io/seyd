@@ -169,6 +169,11 @@ class Agent:
         #: was discarded. ``session-ended``: it left with some still waiting.
         #: ``too-old``: a command came too late and was dropped.
         self.on_message_gap: Callable[[str, int, int, str], None] | None = None
+        #: Called as ``(channel_id, silent)`` for a command channel with a
+        #: `deadline_ms` (ADR 0018). ``True`` once, when no command has arrived for
+        #: that long, whatever the cause: stop the robot. ``False`` once, before
+        #: the next command.
+        self.on_silence: Callable[[int, bool], None] | None = None
         #: Called as ``(config)`` with Seyd's targets for the publisher — the
         #: ``video-config`` document of docs/protocol/seydd.md: ``maxBitrateKbps``,
         #: ``latencyBudgetMs``, ``maxGopMs``, ``preferIntraRefresh``,
@@ -213,6 +218,7 @@ class Agent:
         _check(lib.seyd_agent_create(cfg, self._trampolines, self._handle))
         self._agent = self._handle[0]
         _check(lib.seyd_set_on_message_gap(self._agent, self._message_gap, ffi.NULL))
+        _check(lib.seyd_set_on_silence(self._agent, self._silence, ffi.NULL))
         _check(lib.seyd_set_message_share(self._agent, message_share))
 
     # ── configuration ────────────────────────────────────────────────────
@@ -228,6 +234,7 @@ class Agent:
         max_message_bytes: int = 0,
         retain: bool = False,
         max_age_ms: int | None = None,
+        deadline_ms: int = 0,
     ) -> Channel:
         """Add a channel. Only valid before :meth:`start`.
 
@@ -241,7 +248,10 @@ class Agent:
         joins, for a map or a configuration published once. `max_age_ms` drops a
         command that is older than that when it arrives and reports it to
         ``on_message_gap``: `None` means 2000 on a `Delivery.EVERY` channel and no
-        limit on a `Delivery.LATEST` one, 0 means no limit.
+        limit on a `Delivery.LATEST` one, 0 means no limit. `deadline_ms` is the
+        longest the channel may go without a message, 0 for no limit: silence on a
+        command channel is reported to ``on_silence``, and on a sensor channel to
+        the pilot.
         """
         codec = codec or ("avc1.42001f" if kind == ChannelKind.VIDEO else "json")
         name_c, codec_c = to_c(name), to_c(codec)
@@ -266,6 +276,8 @@ class Agent:
             _check(
                 lib.seyd_channel_set_message_options(self._agent, channel.id, options)
             )
+        if deadline_ms:
+            _check(lib.seyd_channel_set_deadline(self._agent, channel.id, deadline_ms))
         self._channels.append(channel)
         return channel
 
@@ -454,8 +466,14 @@ class Agent:
             if self.on_message_gap:
                 self.on_message_gap(_str(session_id), channel, missed, _str(reason))
 
-        # Set with a call of its own: `seyd_callbacks` cannot grow (ADR 0004).
+        @cb("void(void *, uint8_t, bool)")
+        def silence(user, channel, silent):
+            if self.on_silence:
+                self.on_silence(channel, bool(silent))
+
+        # Set with calls of their own: `seyd_callbacks` cannot grow (ADR 0004).
         self._message_gap = message_gap
+        self._silence = silence
 
         self._callback_keepalive = keep
         return ffi.new(

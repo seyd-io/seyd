@@ -137,6 +137,12 @@ checkout). The key file format is shared by every host.
 - `every` and `retain` channels, and messages over about 1 kB, share 20 % of the
   bitrate beside video (`message_share`). On `latest`, one that is overtaken by a
   newer one is skipped, and a lost one is not sent again.
+- Give every command channel that moves something a deadline: `add_channel(…, deadline_ms=500)`
+  and `agent.on_silence(channel, silent)` in Python, `seyd_channel_set_deadline` and
+  `seyd_set_on_silence` in C, `ChannelSpec.deadline_ms` and `AgentEvent::Silence` in Rust.
+  `True` comes once when no command has arrived for that long: stop. `False` comes once,
+  before the next command. Needs a pilot that sends on a timer. On a sensor channel
+  the pilot is told instead. Not a safety function: keep a stop outside Seyd.
 - Handle the message gap: those messages will not come. `too-old` is a command
   that was not carried out; the operator is told too. Complete robots with all of
   it: `sdks/python/examples/messages_robot.py`, `sdks/c/examples/messages-robot.c`.

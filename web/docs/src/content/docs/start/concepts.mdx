@@ -69,7 +69,10 @@ port is not enough to watch it.
 Your robot-side code learns about sessions through events (`on_session_ended`
 in the SDKs, the `session` message on the daemon's publisher-control port), and
 should park actuators when the last driver leaves, because that event fires
-whether the pilot said goodbye or simply vanished.
+whether the pilot said goodbye or simply vanished. After a cut connection it can
+take ten seconds, so give channels that move something a
+[deadline](/docs/robot/messages/#when-the-messages-stop):
+the robot is then told to stop within half a second, or what you choose.
 
 ## QoS profiles are ceilings
 

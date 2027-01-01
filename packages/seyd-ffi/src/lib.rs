@@ -186,6 +186,14 @@ pub type seyd_message_gap_fn = Option<
     ),
 >;
 
+/// A command channel with a deadline went silent, or is back (ADR 0018).
+/// `silent` is true once, after the last command, when none has arrived for the
+/// channel's deadline, whatever the cause: stop the robot. It is false once,
+/// before the next command. Called on the same thread, and under the same rules,
+/// as every callback in `seyd_callbacks`.
+pub type seyd_silence_fn =
+    Option<unsafe extern "C" fn(user: *mut c_void, channel: u8, silent: bool)>;
+
 /// Engine counters, sampled atomically-ish (each field is atomic; the set is
 /// not a consistent snapshot).
 #[repr(C)]
@@ -263,14 +271,15 @@ pub struct seyd_callbacks {
 /// Callbacks travel to the dispatch thread. C has no opinion about `Send`, so
 /// the contract is the caller's: the `user` pointer must remain valid and
 /// usable from another thread until `seyd_agent_destroy` returns.
-struct Callbacks(seyd_callbacks, MessageGap);
+struct Callbacks(seyd_callbacks, Later);
 unsafe impl Send for Callbacks {}
 
-/// Not in `seyd_callbacks`, whose layout is fixed (ADR 0004 rule 3).
+/// Not in `seyd_callbacks`, whose layout is fixed (ADR 0004 rule 3). Each with
+/// its own `user`.
 #[derive(Clone, Copy)]
-struct MessageGap {
-    f: seyd_message_gap_fn,
-    user: *mut c_void,
+struct Later {
+    message_gap: (seyd_message_gap_fn, *mut c_void),
+    silence: (seyd_silence_fn, *mut c_void),
 }
 
 // ── the agent handle ─────────────────────────────────────────────────────
@@ -461,9 +470,9 @@ pub unsafe extern "C" fn seyd_agent_create(
             state: Mutex::new(State::Configuring { cfg: agent_cfg }),
             callbacks: Mutex::new(Callbacks(
                 callbacks.as_ref().map_or(NO_CALLBACKS, copy_callbacks),
-                MessageGap {
-                    f: None,
-                    user: std::ptr::null_mut(),
+                Later {
+                    message_gap: (None, std::ptr::null_mut()),
+                    silence: (None, std::ptr::null_mut()),
                 },
             )),
         });
@@ -531,6 +540,7 @@ pub unsafe extern "C" fn seyd_channel_add(
             max_message_bytes: 0,
             retain: false,
             max_age_ms: None,
+            deadline_ms: 0,
         });
         if let Some(o) = out_channel_id.as_mut() {
             *o = id;
@@ -684,7 +694,72 @@ pub unsafe extern "C" fn seyd_set_on_message_gap(
         if !matches!(*agent.state.lock().unwrap(), State::Configuring { .. }) {
             return fail(SEYD_ERR_STATE, "callbacks must be set before start");
         }
-        agent.callbacks.lock().unwrap().1 = MessageGap { f: callback, user };
+        agent.callbacks.lock().unwrap().1.message_gap = (callback, user);
+        SEYD_OK
+    })
+}
+
+/// Say how long a sensor or command channel may go without a message, in
+/// milliseconds; 0, the default, is no limit (ADR 0018). Silence on a command
+/// channel is reported to the callback set with `seyd_set_on_silence`, from the
+/// first command on. Silence on a sensor channel is reported to the pilot. Only
+/// valid before `seyd_agent_start`, on a channel added by `seyd_channel_add`.
+///
+/// # Safety
+/// `agent` must come from `seyd_agent_create`.
+#[no_mangle]
+pub unsafe extern "C" fn seyd_channel_set_deadline(
+    agent: *mut seyd_agent,
+    channel: u8,
+    deadline_ms: u32,
+) -> seyd_status {
+    guard(|| {
+        let Some(agent) = agent.as_ref() else {
+            return fail(SEYD_ERR_INVALID_ARG, "agent must not be NULL");
+        };
+        let mut state = agent.state.lock().unwrap();
+        let State::Configuring { cfg } = &mut *state else {
+            return fail(SEYD_ERR_STATE, "deadlines must be set before start");
+        };
+        let Some(c) = cfg.channels.iter_mut().find(|c| c.id == channel) else {
+            return fail(SEYD_ERR_NOT_FOUND, "no such channel");
+        };
+        if c.kind == CoreKind::Video {
+            return fail(
+                SEYD_ERR_INVALID_ARG,
+                format!(
+                    "channel {:?}: a deadline is for sensors and commands",
+                    c.name
+                ),
+            );
+        }
+        c.deadline_ms = deadline_ms;
+        SEYD_OK
+    })
+}
+
+/// Set the callback for command channels that go silent and come back. It is
+/// not a field of `seyd_callbacks`, whose layout is part of the ABI. Only valid
+/// before `seyd_agent_start`. `user` is passed back as its first argument. NULL
+/// `callback` ignores the event.
+///
+/// # Safety
+/// `agent` must come from `seyd_agent_create`; `user` must stay valid until
+/// `seyd_agent_destroy` returns.
+#[no_mangle]
+pub unsafe extern "C" fn seyd_set_on_silence(
+    agent: *mut seyd_agent,
+    callback: seyd_silence_fn,
+    user: *mut c_void,
+) -> seyd_status {
+    guard(|| {
+        let Some(agent) = agent.as_ref() else {
+            return fail(SEYD_ERR_INVALID_ARG, "agent must not be NULL");
+        };
+        if !matches!(*agent.state.lock().unwrap(), State::Configuring { .. }) {
+            return fail(SEYD_ERR_STATE, "callbacks must be set before start");
+        }
+        agent.callbacks.lock().unwrap().1.silence = (callback, user);
         SEYD_OK
     })
 }
@@ -1132,7 +1207,7 @@ fn pump_events(cbs: Callbacks, mut events: tokio::sync::mpsc::Receiver<AgentEven
 /// Marshal one event into a C callback. Every `CString` is bound to a local so
 /// it outlives the call — the pointers are only valid for its duration, which
 /// is the documented contract.
-unsafe fn dispatch(c: &seyd_callbacks, gap: &MessageGap, ev: AgentEvent) {
+unsafe fn dispatch(c: &seyd_callbacks, later: &Later, ev: AgentEvent) {
     fn cs(s: &str) -> CString {
         CString::new(s).unwrap_or_default()
     }
@@ -1168,9 +1243,14 @@ unsafe fn dispatch(c: &seyd_callbacks, gap: &MessageGap, ev: AgentEvent) {
             missed,
             reason,
         } => {
-            if let Some(f) = gap.f {
+            if let (Some(f), user) = later.message_gap {
                 let (id, reason) = (cs(&signal_id), cs(reason.as_str()));
-                f(gap.user, id.as_ptr(), channel, missed, reason.as_ptr());
+                f(user, id.as_ptr(), channel, missed, reason.as_ptr());
+            }
+        }
+        AgentEvent::Silence { channel, silent } => {
+            if let (Some(f), user) = later.silence {
+                f(user, channel, silent);
             }
         }
         AgentEvent::RequestedConfig(v) => {
