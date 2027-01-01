@@ -9,7 +9,11 @@ makes its own video (`seyd_core::Agent`, no daemon).
 examples/sim-drone/run.sh start     # build, start, keep it running
 examples/sim-drone/run.sh status    # running here? online in the cloud?
 examples/sim-drone/run.sh stop
+examples/sim-drone/run.sh autostart # start it at every login (macOS); `autostart off` ends that
 ```
+
+It is offline while the computer sleeps, and back within half a minute of waking.
+With FileVault on, "login" means somebody has typed the password.
 
 A new robot must be enrolled once before the hosted cloud accepts it
 (`ENROL_TOKEN=… examples/sim-drone/run.sh enrol`), and needs a public grant

@@ -11,6 +11,7 @@
 pub mod identity;
 pub mod messages;
 
+use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use messages::*;
 use std::sync::Arc;
@@ -86,6 +87,8 @@ pub struct Config {
     pub signal_url: String,
     pub robot_id: String,
     pub agent_version: String,
+    /// How often the robot reports in. It also sets how long the client waits
+    /// for a server that says nothing: [`PATIENCE`] of these.
     pub heartbeat: Duration,
 }
 
@@ -167,6 +170,13 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// failure that ends it starts the backoff over. Without this a robot up for
 /// hours pays the full `MAX_BACKOFF` for a one-second blip.
 const STABLE_SESSION: Duration = Duration::from_secs(30);
+/// How many heartbeats the server may stay silent, while signing in and after,
+/// before the connection counts as dead. A computer that slept, or a network
+/// that changed, leaves a socket that looks open and never delivers anything:
+/// without a limit the robot waits on it for ever and is offline to everyone.
+/// Four of the agent's 5 s match the 20 s after which the server gives up on a
+/// silent robot.
+pub const PATIENCE: u32 = 4;
 
 async fn run(
     cfg: Config,
@@ -226,37 +236,10 @@ async fn session(
     ev_tx: &mpsc::Sender<Event>,
     conn_tx: &watch::Sender<bool>,
 ) -> Result<(), Error> {
-    let (ws, _) = tokio_tungstenite::connect_async(&cfg.signal_url).await?;
-    let (mut sink, mut stream) = ws.split();
-    tracing::info!(url = %cfg.signal_url, "signal connected");
-
-    // ── challenge / auth ─────────────────────────────────────────────────
-    let challenge: Inbound = next_json(&mut stream).await?;
-    let nonce = match challenge {
-        Inbound::Challenge { nonce } => nonce,
-        other => {
-            return Err(Error::Protocol(format!(
-                "expected challenge, got {other:?}"
-            )))
-        }
-    };
-    let nonce_bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &nonce)
-        .map_err(|e| Error::Protocol(format!("bad nonce: {e}")))?;
-    let auth = Outbound::Auth {
-        v: 2,
-        role: "robot".into(),
-        robot_id: cfg.robot_id.clone(),
-        public_key: identity.public_key_b64(),
-        sig: identity.sign_b64(&nonce_bytes),
-        agent_version: cfg.agent_version.clone(),
-    };
-    sink.send(Message::Text(serde_json::to_string(&auth)?.into()))
-        .await?;
-    match next_json(&mut stream).await? {
-        Inbound::AuthOk { .. } => {}
-        Inbound::Denied { reason } => return Err(Error::Denied(reason)),
-        other => return Err(Error::Protocol(format!("expected auth-ok, got {other:?}"))),
-    }
+    let patience = cfg.heartbeat * PATIENCE;
+    let (mut sink, mut stream) = tokio::time::timeout(patience, sign_in(cfg, identity))
+        .await
+        .map_err(|_| Error::Protocol(format!("no sign-in within {patience:?}")))??;
     let _ = conn_tx.send(true);
     let _ = ev_tx.send(Event::Connected).await;
 
@@ -271,10 +254,12 @@ async fn session(
     let mut heartbeat = tokio::time::interval(cfg.heartbeat);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     heartbeat.tick().await; // first tick is immediate; skip it
+    let mut heard = Instant::now();
 
     loop {
         tokio::select! {
             msg = stream.next() => {
+                heard = Instant::now();
                 let msg = match msg {
                     Some(Ok(Message::Text(t))) => t,
                     Some(Ok(Message::Ping(p))) => { sink.send(Message::Pong(p)).await?; continue; }
@@ -308,14 +293,62 @@ async fn session(
                 sink.send(Message::Text(serde_json::to_string(&out)?.into())).await?;
             }
             _ = heartbeat.tick() => {
+                if heard.elapsed() >= patience {
+                    return Err(Error::Protocol(format!("server silent for {patience:?}")));
+                }
                 let hb = Outbound::Heartbeat {
                     sessions: handle.sessions.lock().await.clone(),
                     status: handle.status.lock().await.clone(),
                 };
                 sink.send(Message::Text(serde_json::to_string(&hb)?.into())).await?;
+                // The server says little on its own; the answer to this is how
+                // we know it is still there.
+                sink.send(Message::Ping(Default::default())).await?;
             }
         }
     }
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Connect and prove who we are: challenge, signature, `auth-ok`.
+async fn sign_in(
+    cfg: &Config,
+    identity: &Identity,
+) -> Result<(SplitSink<Socket, Message>, SplitStream<Socket>), Error> {
+    let (ws, _) = tokio_tungstenite::connect_async(&cfg.signal_url).await?;
+    let (mut sink, mut stream) = ws.split();
+    tracing::info!(url = %cfg.signal_url, "signal connected");
+
+    // ── challenge / auth ─────────────────────────────────────────────────
+    let challenge: Inbound = next_json(&mut stream).await?;
+    let nonce = match challenge {
+        Inbound::Challenge { nonce } => nonce,
+        other => {
+            return Err(Error::Protocol(format!(
+                "expected challenge, got {other:?}"
+            )))
+        }
+    };
+    let nonce_bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &nonce)
+        .map_err(|e| Error::Protocol(format!("bad nonce: {e}")))?;
+    let auth = Outbound::Auth {
+        v: 2,
+        role: "robot".into(),
+        robot_id: cfg.robot_id.clone(),
+        public_key: identity.public_key_b64(),
+        sig: identity.sign_b64(&nonce_bytes),
+        agent_version: cfg.agent_version.clone(),
+    };
+    sink.send(Message::Text(serde_json::to_string(&auth)?.into()))
+        .await?;
+    match next_json(&mut stream).await? {
+        Inbound::AuthOk { .. } => {}
+        Inbound::Denied { reason } => return Err(Error::Denied(reason)),
+        other => return Err(Error::Protocol(format!("expected auth-ok, got {other:?}"))),
+    }
+    Ok((sink, stream))
 }
 
 async fn next_json<S>(stream: &mut S) -> Result<Inbound, Error>
