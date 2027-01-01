@@ -25,6 +25,8 @@ The API is small:
 
 Also on the handle: `set_qos_profile`, `set_status`, `session_count`, `counters`, `profile` and `channels`.
 
+The operator's side is in the same crate: [`seyd_core::Pilot`](/docs/pilot/without-a-browser/#in-your-own-rust-program).
+
 ## The minimal host
 
 `packages/seyd-core/examples/minimal_host.rs` is the whole contract in one file: an `AgentConfig` from `argv`, a sensor channel and a command channel, `start`, a counter pushed once a second, every event printed, `stop` on Ctrl-C. It is a Cargo example, so `cargo build -p seyd-core --examples` compiles it and this page cannot show code that does not build.

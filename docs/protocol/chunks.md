@@ -30,8 +30,9 @@ profile's delta or key percentage.
 
 * `block_idx` counts blocks within the frame from 0.
 * `FLAG2_END_OF_FRAME` is set on **every chunk of the last block**.
-* `FLAG2_FRAME_META` is set on block 0 / chunk 0 whose payload then starts with
-  the 10-byte `FrameMeta`.
+* `FLAG2_FRAME_META` is set on every chunk of block 0, parity included, when the
+  payload of chunk 0 starts with the 10-byte `FrameMeta`. A receiver must take
+  it from any of them: chunk 0 may be lost and rebuilt.
 * `keyframe` is set on every chunk of a keyframe.
 * `chunk_len` is fixed within a block; 1000 until PMTUD raises it.
 * All chunks of a frame carry the same `frame_id` (per channel, wraps at 2^16).

@@ -28,6 +28,8 @@ base64 = "0.22"
 ring = "0.17"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
+# The pilot's side of signaling (ADR 0019).
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
 # The admission tests speak the relay's WebSocket to a real session.

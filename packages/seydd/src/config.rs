@@ -228,7 +228,7 @@ pub enum Endpoint {
 }
 
 impl Endpoint {
-    fn parse(url: &str) -> anyhow::Result<Self> {
+    pub(crate) fn parse(url: &str) -> anyhow::Result<Self> {
         let u = url::Url::parse(url).map_err(|e| anyhow::anyhow!("{url:?}: {e}"))?;
         let port = u
             .port()

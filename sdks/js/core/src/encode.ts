@@ -58,8 +58,8 @@ export function encodeFrame(payload: Uint8Array, o: EncodeFrameOptions): Uint8Ar
       encodeHeader({
         keyframe: o.keyframe, fecType: k ? FEC_REED_SOLOMON : FEC_NONE, channelId: o.channelId,
         frameId: o.frameId, chunkIdx: idx, n, k,
-        // FRAME_META flag only on block 0 chunk 0; END_OF_FRAME on every chunk of the last block.
-        flags2: (idx === 0 || !(flags2 & FLAG2_FRAME_META)) ? flags2 : (flags2 & ~FLAG2_FRAME_META),
+        // As the robot sends them: FRAME_META on every chunk of block 0, END_OF_FRAME on every chunk of the last.
+        flags2,
         lastLen, chunkLen, sendTs: (o.sendTs ?? 0) >>> 0, blockIdx: b,
       }, chunk);
       chunk.set(all[idx], HEADER_LEN);

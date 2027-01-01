@@ -1,5 +1,8 @@
 # The pilot page
 
+If the operator already has software that expects the robot on its own network, read
+`operator-daemon.md` instead.
+
 The operator opens a web page in Chrome or Edge (desktop or Android).
 Firefox and Chrome on an iPhone work over WebRTC (`networking.md`). Safari
 connects, but its picture is unconfirmed: do not promise it. `@seyd/web` is three

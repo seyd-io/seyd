@@ -478,12 +478,13 @@ pub(crate) async fn connect(
     url: &str,
     session_id: &str,
     token: &str,
+    party: &str,
     capacity: usize,
 ) -> anyhow::Result<Session> {
     let (ws, _) = tokio_tungstenite::connect_async(url).await?;
     let (mut sink, mut stream) = ws.split();
     let attach = serde_json::json!({
-        "type": "relay-attach", "session_id": session_id, "token": token, "party": "robot",
+        "type": "relay-attach", "session_id": session_id, "token": token, "party": party,
     });
     sink.send(Message::Text(attach.to_string().into())).await?;
     let reply = tokio::time::timeout(ATTACH_TIMEOUT, async {
@@ -661,7 +662,7 @@ mod tests {
     async fn pair() -> (Session, Ws) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/relay", l.local_addr().unwrap());
-        let robot = tokio::spawn(async move { connect(1, &url, "s", "t", 1 << 20).await });
+        let robot = tokio::spawn(async move { connect(1, &url, "s", "t", "robot", 1 << 20).await });
         let (tcp, _) = l.accept().await.unwrap();
         let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
         ws.next().await.unwrap().unwrap();

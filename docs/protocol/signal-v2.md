@@ -14,7 +14,7 @@ that is a separate socket per party per session.
 | R→S | `auth` | `v: 2`, `role: "robot"`, `robot_id`, `public_key` (base64 Ed25519, 32 bytes), `sig` (base64 Ed25519 signature over the raw nonce bytes), `agent_version` |
 | S→R | `auth-ok` | `robot_id` |
 | S→R | `denied` | `reason` — then close |
-| R→S | `announce` | `candidates: [{url, label, priority, needs_probe, family: 4\|6}]`, `cert_fingerprints: [hex sha256]`, `alpns: ["h3"]`, `nat_report`, `channels: [{id, kind, name, codec, fps}]`, `p2p_hint: "likely"\|"lan-only"\|"none"`, `max_sessions`, `relay: bool` (will serve a relayed session; absent = false), `webrtc: bool` (answers `rtc-offer`; absent = false), `prefer_webrtc: bool` (asks pilots to try WebRTC before QUIC; absent = false) — sent after `auth-ok` and again whenever anything in it changes |
+| R→S | `announce` | `candidates: [{url, label, priority, needs_probe, family: 4\|6}]`, `cert_fingerprints: [hex sha256]`, `alpns: ["h3", "seyd/2"]` (`h3` for browsers, `seyd/2` for programs, ADR 0019), `nat_report`, `channels: [{id, kind, name, codec, fps}]`, `p2p_hint: "likely"\|"lan-only"\|"none"`, `max_sessions`, `relay: bool` (will serve a relayed session; absent = false), `webrtc: bool` (answers `rtc-offer`; absent = false), `prefer_webrtc: bool` (asks pilots to try WebRTC before QUIC; absent = false) — sent after `auth-ok` and again whenever anything in it changes |
 | R→S | `heartbeat` | `sessions: [session_id]`, `status?` (free-form object shown in the console) — every 5 s |
 | S→R | `pilot-connecting` | `session_id`, `pilot_ip`, `role: "driver"\|"observer"`, `direction: "robot-listens"` |
 | S→R | `punch` | `session_id`, `pilot_ip` — pilot is retrying; reopen the NAT hole without touching existing sessions |

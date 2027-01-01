@@ -49,6 +49,13 @@ publishes on a socket should run `seydd` rather than write depacketization
 against the header.
 :::
 
+## The operator's side
+
+Most operators use a web page: [the web components](/docs/pilot/web-components/) or
+[your own UI](/docs/pilot/session-api/). If yours already have software that expects the
+robot on their own network, run `seydd pilot` beside it
+([Without a browser](/docs/pilot/without-a-browser/)).
+
 ## What every form factor shares
 
 One Rust core carries all the protocol logic: the wire format, FEC, NAT

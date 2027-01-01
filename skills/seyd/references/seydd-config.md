@@ -93,3 +93,40 @@ fps   = 25
   input = "rtsp://cam:554/Streaming/Channels/101"
   activate_above_kbps = 1800
 ```
+
+## The operator's file
+
+`seydd pilot --config operator.toml` reads a file of its own, generated here from
+`packages/seydd/src/pilot/config.rs`. A key it does not know is an error. See
+[Without a browser](/docs/pilot/without-a-browser/).
+
+### Operator: `[operator]`
+
+Which robot, and how this side may connect.
+
+| Key | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `robot_id` | string | **yes** | — | The robot to connect to. |
+| `signal_url` | string | **yes** | — | The signal server, the same as the robot's. |
+| `api_key_file` | path | no | empty | A file that holds an API key with the `session.create` scope, for a robot that is not open to the public. The environment variable `SEYD_API_KEY` does the same and wins. |
+| `drive` | boolean | no | `true` | Take the driver's place when it is free. `false` only ever watches. |
+| `relay` | boolean | no | `true` | Accept the cloud relay when no direct path connects (ADR 0010). It is slower, and the log and the status messages say when it is in use. |
+
+### Operator: `[[channel]]`
+
+One per channel of the robot that is wanted here, by name.
+
+| Key | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `name` | string | **yes** | — | The channel's name at the robot. What kind it is, the robot says. |
+| `output` | string | no | empty | Where what the robot sends goes. A video channel: `rtp://host:port`. A sensor channel: `udp://host:port`, one datagram per message, or `tcp://host:port`, where a program listens and gets each message after its length (u32, network byte order). The host may be another machine on this network or a multicast group. |
+| `input` | string | no | empty | Where commands for the robot are taken in: `udp://host:port` or `tcp://host:port`, framed as for `output`. Use `127.0.0.1` unless another machine sends them: whoever can reach this port can drive the robot. |
+| `sdp` | path | no | empty | Write a session description (SDP) of a video channel to this file, for programs that open one: `ffplay`, VLC, GStreamer. |
+
+### Operator: `[status]`
+
+Where the daemon says how the connection is.
+
+| Key | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `udp` | string | **yes** | — | `host:port` that gets one JSON object per datagram when the connection comes, goes or is relayed, a sensor goes silent, or messages are lost. |

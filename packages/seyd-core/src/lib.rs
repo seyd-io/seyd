@@ -13,6 +13,9 @@
 //! [`agent::AgentEvent`]; it never reimplements discovery, signaling or
 //! certificate maintenance, which is what keeps the form factors from
 //! drifting.
+//!
+//! [`pilot::Pilot`] is the other side: what a program on the operator's network
+//! uses in place of the browser (ADR 0019).
 
 pub mod agent;
 pub mod auth;
@@ -21,8 +24,10 @@ pub mod control;
 pub mod engine;
 mod messages;
 pub mod packer;
+pub mod pilot;
 
 pub use agent::{Agent, AgentConfig, AgentEvent};
 pub use channels::{ChannelKind, ChannelSpec, Delivery};
 pub use engine::{Role, VideoFrame};
 pub use messages::{GapReason, MessageError};
+pub use pilot::{Pilot, PilotConfig, PilotEvent};

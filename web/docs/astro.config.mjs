@@ -94,6 +94,7 @@ export default defineConfig({
           items: [
             { label: 'The web components', slug: 'pilot/web-components' },
             { label: 'Your own UI on SeydSession', slug: 'pilot/session-api' },
+            { label: 'Without a browser', slug: 'pilot/without-a-browser' },
             { label: 'Latency and the HUD', slug: 'pilot/latency' },
           ],
         },

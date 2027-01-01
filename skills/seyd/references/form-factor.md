@@ -61,9 +61,10 @@ against the header.
   H.264 (`avc1.…`, RTSP and RTP), H.265 (`hev1.…`/`hvc1.…`, RTSP and RTP) and
   MJPEG (`mjpeg`, RTSP only; the daemon refuses `rtp://` MJPEG). Sensor input
   and command output are `udp://` or `tcp://`.
-- **The pilot is a browser**: Chrome or Edge, desktop or Android. Over WebRTC also
-  Firefox and Chrome on an iPhone. Safari connects, but its picture is unconfirmed. There is no native pilot SDK; mobile SDKs come when a
-  customer needs them.
+- **The pilot is a browser by default**: Chrome or Edge, desktop or Android. Over WebRTC also
+  Firefox and Chrome on an iPhone. Safari connects, but its picture is unconfirmed. **Or the operator's own
+  software**, through `seydd pilot` or `seyd_core::Pilot` in Rust (`operator-daemon.md`);
+  not from C or Python yet. Mobile SDKs come when a customer needs them.
 - **One signal server per robot and pilot.** Both must use the same
   `signal_url`; that is where the introduction happens.
 
