@@ -29,7 +29,7 @@ TABLES = [
 
 TYPE_NAMES = {
     "String": "string", "PathBuf": "path", "u16": "integer", "u32": "integer", "bool": "boolean",
-    "Option<String>": "string", "Vec<Layer>": "array of tables", "Delivery": '`"latest"` \\| `"every"`', "ChannelKind": '`"video"` \\| `"sensor"` \\| `"command"`',
+    "Option<String>": "string", "Option<bool>": "boolean", "Option<u32>": "integer", "Vec<Layer>": "array of tables", "Delivery": '`"latest"` \\| `"every"`', "ChannelKind": '`"video"` \\| `"sensor"` \\| `"command"`',
 }
 
 
@@ -90,8 +90,6 @@ def field_row(f: dict, defaults: dict[str, str]) -> str:
     else:
         default, required = "—", "**yes**"
     typ = TYPE_NAMES.get(f["type"], f["type"])
-    if f["type"] == "Option<String>" or (f["type"].startswith("Option") and "Vec" not in f["type"]):
-        typ = "string"
     return f"| `{name}` | {typ} | {required} | {default} | {f['doc'].replace('|', chr(92) + '|')} |"
 
 

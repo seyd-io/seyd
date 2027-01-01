@@ -5,8 +5,8 @@ WebRTC where QUIC does not connect, and either one on request. Steps 1 to 4 are
 built. A flight with a real drone over each, in the week of 2027-01-04, decides
 whether the order stays.
 **Amended 2026-12-31:** a robot can ask for WebRTC first (at the end).
-**Direction 2027-01-01:** WebRTC is to become the standard, and QUIC the expert
-setting (at the end). Not built yet.
+**Changed 2027-01-01:** WebRTC is the standard, and QUIC the expert setting (at the
+end). Built for robots with one camera.
 
 ## Context
 
@@ -236,15 +236,26 @@ picture 100 ms. Without the hold, ours was the quickest in every row, by 4 to 41
 at 20 and 80 ms round trip, and it froze less than WebRTC when loss was scattered. That is the
 expert's case, and it has to be described with its price: uneven motion.
 
-Before the order is turned for everyone:
+**Built for robots with at most one video channel:**
 
-- **Several cameras over WebRTC.** Today only the first is sent. Until that is built,
-  a robot with more than one video channel keeps QUIC first.
-- **A session through TURN is shown as relayed.**
-- **Safari and Firefox are tested.** Only Chrome has been, on a computer and an
-  iPhone.
-- **What happens without our frame header**: the page has no delay figure of ours, and
-  the HUD and guides must say what it shows instead.
+- `prefer_webrtc` is now *unset* by default, and unset means WebRTC first when nothing
+  is lost by it. A robot with several video channels still asks for QUIC, since
+  WebRTC carries only the first. `true` and `false` decide it by hand.
+- No change to signaling: the robot sends the same field as before. Older pilots
+  follow it, and a robot that does not send it is treated as before.
+- WebRTC gets 6 s when QUIC can still be tried, instead of 12. Where it works it takes
+  about a second.
+- Made-up loss and chosen paths (`loss`, `paths`) exist on QUIC only. With either set,
+  a pilot starts there.
+
+Tested with one robot, `seydd` with x264 and intra refresh, no transport set anywhere:
+Chrome and Firefox 162 on a Mac connected over WebRTC in 0.4 s and showed 30 pictures a
+second. With every address removed from both descriptions, WebRTC failed and QUIC took
+over after 6 s. Safari 26.6 connected and received messages and video packets, but its
+window was hidden, where a browser draws nothing, so **its picture is unconfirmed**.
+
+Left, before it holds for every robot: several cameras over WebRTC, a session through
+TURN shown as relayed, and Safari.
 
 The drone flight in the week of 2027-01-04 no longer decides which comes first. It
 tells whether the expert setting is worth recommending.

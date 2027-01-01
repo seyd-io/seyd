@@ -11,9 +11,8 @@ drive it without an account. This page puts it in a page of your own.
 
 ## What you need
 
-- **Chrome or Edge**, on a desktop or an Android handset. Chrome on
-  an iPhone works over [WebRTC](/docs/networking/reachability/#webrtc-when-quic-does-not-connect);
-  Safari and Firefox are untested.
+- **Chrome, Edge or Firefox**, or Chrome on an iPhone
+  ([what has been tested](/docs/pilot/web-components/)).
 - **Node and pnpm**, to build the SDK from a checkout.
 - Nothing on the robot side. The demo robot is already running.
 
@@ -103,12 +102,12 @@ Allow it when you see the prompt.
 ## What you should see
 
 The status line goes from connecting to the winning path, and the video
-appears. Press `S` for the HUD. If QUIC does not connect, the pilot tries
-WebRTC; if that fails too, the guidance box
+appears. Press `S` for the HUD. If WebRTC does not connect, the pilot tries
+QUIC; if that fails too, the guidance box
 explains why and, if the robot allows a relay, the session continues through
 the cloud with an amber RELAY badge on the video for as long as it lasts.
 `?paths=none&transport=quic` on the demo page forces that so you can see the
-relay; `?transport=webrtc` goes straight to WebRTC; `?relay=0` refuses the relay; `<seyd-video relay="0">` does the same in
+relay; `?transport=webrtc` or `quic` uses only that one; `?relay=0` refuses the relay; `<seyd-video relay="0">` does the same in
 your page.
 
 ## Then run your own robot

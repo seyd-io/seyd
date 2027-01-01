@@ -1,8 +1,8 @@
 # The pilot page
 
 The operator opens a web page in Chrome or Edge (desktop or Android).
-Chrome on an iPhone works over WebRTC (`networking.md`); Safari and Firefox are
-untested: do not promise them. `@seyd/web` is three
+Firefox and Chrome on an iPhone work over WebRTC (`networking.md`). Safari
+connects, but its picture is unconfirmed: do not promise it. `@seyd/web` is three
 framework-free custom elements over `@seyd/core`'s `SeydSession`; use the
 elements inside any page or framework, or the session directly under a UI of
 your own. There is no React package; the elements are the integration.
@@ -89,8 +89,8 @@ connection; use it for anything that must reconnect), `token` (a fixed one), `ca
 nothing else may draw on it), `emitFrames` (also emit `frame` events to
 render yourself; you must `close()` each `VideoFrame`), `host`, `worker`,
 `qos`, `loss`, `trace`, `paths`, `clientName`, `presentationDelayMs`,
-`retryMs` (default 15000), `transport` (`auto`, the default, tries QUIC and
-then WebRTC, or the other way round if the robot sets `prefer_webrtc`; `quic`; `webrtc`), `iceServers` (STUN/TURN for WebRTC),
+`retryMs` (default 15000), `transport` (`auto`, the default, tries WebRTC and
+then QUIC, or the other way round for a robot with several cameras or `prefer_webrtc = false`; `quic`; `webrtc`), `iceServers` (STUN/TURN for WebRTC),
 `relay` (default `true`), `allowMultiple`
 (default: a second `connect()` to the same robot from one document closes
 the first; set it for multi-view, each session its own worker, decoder and

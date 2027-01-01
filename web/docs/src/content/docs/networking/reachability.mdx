@@ -1,12 +1,20 @@
 ---
 title: "Reachability"
-description: "How a robot finds its candidates, how the cloud measures them before anyone connects, how the browser races them, when WebRTC and the relay are taken, and what every failure class means."
+description: "How a robot finds its candidates, how the cloud measures them before anyone connects, how the browser races them, when QUIC and the relay are taken, and what every failure class means."
 ---
 
 import Figure from '@components/Figure.astro';
 import Race from '@components/figures/Race.astro';
 
-Over QUIC, which is tried first unless the robot asks otherwise, the pilot's browser is a client and nothing else. It only ever opens outbound connections, so the pilot's network needs no configuration beyond letting UDP out. For QUIC, everything about reachability is therefore one question: **can an unsolicited inbound UDP packet reach the robot's QUIC port** (4433 by default)? This page follows that question from the robot's own discovery, through the cloud's measurement, to the browser's race, the WebRTC attempt and the relay decision, and ends with what to change on a network that says no.
+A pilot tries up to three ways, in this order, and stops at the first that connects:
+
+1. **WebRTC**, directly. It works in every current browser and needs no setup.
+2. **QUIC**, directly. The expert's choice for the lowest delay, and the first choice for a robot with several cameras.
+3. **The relay**, through the cloud, always shown as such.
+
+The robot says whether WebRTC or QUIC goes first. Most of this page is about QUIC, because that is the one a network can be prepared for.
+
+Over QUIC, the pilot's browser is a client and nothing else. It only ever opens outbound connections, so the pilot's network needs no configuration beyond letting UDP out. For QUIC, everything about reachability is therefore one question: **can an unsolicited inbound UDP packet reach the robot's QUIC port** (4433 by default)? This page follows that question from the robot's own discovery, through the cloud's measurement, to the browser's race, the WebRTC attempt and the relay decision, and ends with what to change on a network that says no.
 
 ## What the robot announces
 
@@ -53,13 +61,15 @@ A race ends with one `FailureReason`: `no-candidates` (nothing to dial), `all-ca
 
 One browser rule to know: a page on a public origin is refused a direct connection to a private address unless the user allows it in the site's permissions (Chrome's local network access). A pilot on the robot's own LAN then falls through `host` to the hairpin over `srflx` or `portmap`, and the demo page says so.
 
-## WebRTC, when QUIC does not connect
+## WebRTC
 
-If the race fails and the robot offers WebRTC, the engine tries that next ([ADR 0014](/docs/reference/adr/0014-webrtc-as-a-second-transport/)). It is still a direct session, with the same channels, roles and messages; the path is then called `webrtc`. Both ends send packets toward each other from the start, which gets through some routers that refuse an unsolicited packet, port-restricted ones among them. Two symmetric routers still stop it. It is also the only way in for a browser without the WebTransport features QUIC needs.
+WebRTC is what a robot with one camera asks for ([ADR 0014](/docs/reference/adr/0014-webrtc-as-a-second-transport/)). It is a direct session, with the same channels, roles and messages; the path is then called `webrtc`. Both ends send packets toward each other from the start, which gets through some routers that refuse an unsolicited packet, port-restricted ones among them. Two symmetric routers still stop it. It is also the only way in for a browser without the WebTransport features QUIC needs.
 
 The robot needs no setup: `webrtc` is on by default, and it is offered when the first video channel is H.264. Each such session uses a UDP port of its own, picked at random, so a forwarded port 4433 does not help it. Set `webrtc = false` on a robot whose firewall names its ports.
 
-On an iPhone the QUIC attempt never succeeds and takes 10 s to give up. If your operators mostly use iPhones, set `prefer_webrtc = true` on the robot: pilots then try WebRTC first, and QUIC when that fails.
+**Which goes first** is the robot's `prefer_webrtc`. Leave it out and it is WebRTC, unless the robot has several video channels: WebRTC carries only the first, so such a robot asks for QUIC. Set it to `true` or `false` to decide yourself. The other one is still the fallback. WebRTC gets 6 s before QUIC is tried; the other way round, QUIC gets up to 10 s, which is what an iPhone waits at a robot that prefers QUIC.
+
+**When to choose QUIC.** When reaction time matters more than even motion and your operators use Chrome or Edge. In [our own measurement](/docs/reference/adr/0014-webrtc-as-a-second-transport/#what-step-1-showed-2026-12-30) QUIC without its frame hold (`transport="quic" presentation-delay="0"`) was the quickest on every link tried, often by a few milliseconds only. With the hold, which is the default, WebRTC was quicker on most.
 
 To use one transport only, set `transport` to `quic` or `webrtc` on the [session](/docs/pilot/session-api/) or the [element](/docs/pilot/web-components/). `iceServers` replaces the public STUN servers the browser asks, and may name a TURN server of yours. A session through that TURN server is reported as direct today; Seyd does not tell the two apart yet.
 

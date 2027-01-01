@@ -28,7 +28,7 @@ import headless from '@repo/sdks/js/core/examples/headless-session.ts?raw';
 | `clientName` | `string` | How your pilot names itself to the cloud. |
 | `presentationDelayMs` | `number` | Hold each decoded frame this far behind the capture timeline ([ADR 0005](/docs/reference/adr/0005-presentation-pacing/)). Unset takes the profile's value (50, 100 or 150 ms); `0` is decode on arrival. On WebRTC it is how long the browser is asked to hold a frame, and unset means 0. |
 | `retryMs` | `number` | How long after a failure to ask the cloud for a fresh offer. Default 15000. |
-| `transport` | `'auto'`, `'quic'`, `'webrtc'` | Which direct transport to use. `auto` (the default) tries QUIC and then [WebRTC](/docs/networking/reachability/#webrtc-when-quic-does-not-connect), or WebRTC first if the robot asks for that; the others use only that one. |
+| `transport` | `'auto'`, `'quic'`, `'webrtc'` | Which direct transport to use. `auto` (the default) tries [WebRTC](/docs/networking/reachability/#webrtc) and then QUIC, or QUIC first if the robot asks for that; the others use only that one. `loss` and `paths` exist on QUIC only, so with either set `auto` starts there. |
 | `iceServers` | `RTCIceServer[]` | STUN and TURN servers for WebRTC. Unset uses public STUN servers. |
 | `relay` | `boolean` | Fall back to the cloud relay when the race fails and the robot allows it ([ADR 0010](/docs/reference/adr/0010-cloud-relay-last-resort/)). Default `true`. |
 | `allowMultiple` | `boolean` | Allow more than one live session to the same robot from this document. Default: a new session closes the previous one. |

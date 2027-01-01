@@ -21,6 +21,8 @@ export interface RtcOptions {
   iceServers?: RTCIceServer[];
   /** How long the browser should hold a frame, in ms. 0 asks for the least it can. */
   bufferMs?: number;
+  /** Give up when not connected after this long. */
+  timeoutMs?: number;
 }
 
 /** MediaStreamTrackProcessor: Chrome and Edge. Hands over each picture as it is decoded. */
@@ -110,7 +112,7 @@ export async function openRtc(exchange: (sdp: string) => Promise<string>, o: Rtc
     }
     const open = Promise.all(kinds.map(([dc]) => new Promise<void>((r) => { dc.onopen = () => r(); })));
     const gone = new Promise<never>((_, reject) => { failed = reject; });
-    const late = setTimeout(() => end('no path to the robot'), CONNECT_MS);
+    const late = setTimeout(() => end('no path to the robot'), o.timeoutMs ?? CONNECT_MS);
     gone.catch(() => { /* reported through the race, or already connected */ });
     const connected = async (): Promise<void> => {
       await pc.setRemoteDescription({ type: 'answer', sdp: await exchange(pc.localDescription!.sdp) });

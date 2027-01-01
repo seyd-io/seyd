@@ -27,7 +27,7 @@ export type EngineEvent =
   | { t: 'welcome'; sessionId: string; role: 'driver' | 'observer'; channels: ChannelInfo[]; qos: QosInfo; pathLabel: string; transport: 'p2p' | 'relay' }
   | { t: 'relaying'; failure: P2pFailure }
   /** Open a WebRTC session on the page's thread and answer with `rtc()`. */
-  | { t: 'want-rtc'; sessionId: string }
+  | { t: 'want-rtc'; sessionId: string; timeoutMs?: number }
   | { t: 'sensor'; channelId: number; seq: number; raw: Uint8Array; sendTs: number }
   | { t: 'message-gap'; channelId: number; missed: number; reason: 'skipped' | 'not-sent' | 'too-old' }
   /** Bytes of an `every` channel's queue that were sent or given up. */
@@ -71,6 +71,9 @@ export interface EngineOptions {
    */
   presentationDelayMs?: number;
 }
+
+/** How long WebRTC gets to connect when QUIC can still be tried. It takes about a second where it works. */
+const RTC_FIRST_MS = 6000;
 
 const MAX_TRANSFER_HISTORY = 0;
 
@@ -155,11 +158,13 @@ export class Engine {
     this.channels = offer.channels ?? [];
     if (this.o.paths?.length) offer = { ...offer, candidates: (offer.candidates ?? []).filter((c) => this.o.paths!.includes(c.label)) };
     this.sink({ t: 'state', state: 'connecting', detail: `trying ${offer.candidates?.length ?? 0} path(s)` });
-    // The robot knows its visitors: one flown from phones asks for WebRTC first.
+    // The robot says which to try first; most ask for WebRTC. Chosen paths and made-up loss exist on QUIC only.
     const rtcOnly = this.o.transport === 'webrtc';
+    const rtcFirst = offer.prefer_webrtc && this.o.transport !== 'quic' && !this.o.loss && !this.o.paths?.length;
     let rtcError: string | null = offer.webrtc ? null : 'the robot does not offer WebRTC';
-    if (offer.webrtc && (rtcOnly || (offer.prefer_webrtc && this.o.transport !== 'quic'))) {
-      rtcError = await this.tryRtc(offer.session_id, gen);
+    if (offer.webrtc && (rtcOnly || rtcFirst)) {
+      // With QUIC to fall back on there is no reason to wait for the last unlikely path.
+      rtcError = await this.tryRtc(offer.session_id, gen, rtcOnly ? undefined : RTC_FIRST_MS);
       if (rtcError === null) return;
     }
     let res;
@@ -207,9 +212,9 @@ export class Engine {
   }
 
   /** Connect over WebRTC. `null` when it did, or when this attempt no longer counts; otherwise why not. */
-  private async tryRtc(sessionId: string, gen: number): Promise<string | null> {
+  private async tryRtc(sessionId: string, gen: number, timeoutMs?: number): Promise<string | null> {
     this.sink({ t: 'state', state: 'connecting', detail: 'WebRTC' });
-    const port = await new Promise<MessagePort | string>((r) => { this.gotRtc = r; this.sink({ t: 'want-rtc', sessionId }); });
+    const port = await new Promise<MessagePort | string>((r) => { this.gotRtc = r; this.sink({ t: 'want-rtc', sessionId, timeoutMs }); });
     if (this.closed || gen !== this.raceGen) { if (typeof port !== 'string') new WebRtcTransport(port).close(); return null; }
     if (typeof port === 'string') return port;
     await this.attach(new WebRtcTransport(port));
